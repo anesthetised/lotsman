@@ -163,7 +163,11 @@ export const consoleRu: ConsoleDict = {
     peer: "Пир",
     allPeers: "Все пользователи и устройства",
     userDevices: (user: string) => `Все устройства пользователя ${user}`,
-    devicesFor: (user: string) => `Устройства пользователя ${user}`,
+    search: "Поиск пользователей и устройств",
+    noMatches: "Ничего не найдено.",
+    exit: "Выход",
+    chosen: "Выбранные пользователи и устройства",
+    removeChip: (name: string) => `Убрать ${name} из фильтра`,
     selectedDevices: (count: number) => `Выбрано устройств: ${count}`,
     clearFilter: "Сбросить фильтр",
     intro:

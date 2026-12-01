@@ -156,7 +156,11 @@ export const consoleEn = {
     peer: "Peer",
     allPeers: "All users and devices",
     userDevices: (user: string) => `All devices for ${user}`,
-    devicesFor: (user: string) => `Devices for ${user}`,
+    search: "Search users and devices",
+    noMatches: "No matching users or devices.",
+    exit: "Exit",
+    chosen: "Chosen users and devices",
+    removeChip: (name: string) => `Remove ${name} from the filter`,
     selectedDevices: (count: number) => count === 1 ? "1 selected device" : `${count} selected devices`,
     clearFilter: "Clear filter",
     intro:
