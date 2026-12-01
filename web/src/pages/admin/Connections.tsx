@@ -13,7 +13,7 @@ import type { PeerStatus } from "../../gen/lotsman/v1/status_pb";
 import { useI18n } from "../../i18n";
 import { useConsoleI18n } from "../../i18n/console";
 import { LiveError } from "../LiveError";
-import { ConnectionFilter, type Filter } from "./ConnectionFilter";
+import { ConnectionFilter, FilterChips, type Filter } from "./ConnectionFilter";
 import { connectionKey, type SortKey, sortConnections } from "./connectionSort";
 
 export default function Connections() {
@@ -50,6 +50,7 @@ function LiveConnections() {
         <h1 class="text-lg font-semibold">{c.connections.title}</h1>
         <ConnectionFilter peers={status().peers} filter={filter()} count={peerIds().length} onChange={update} />
       </div>
+      <FilterChips peers={status().peers} filter={filter()} onChange={update} />
       <p class="max-w-3xl text-muted">{c.connections.intro}</p>
       <Errored fallback={(error, reset) => <LiveError error={error()} retry={reset} />}>
         <Loading fallback={<p class="text-muted">{t.common.connecting}</p>}>

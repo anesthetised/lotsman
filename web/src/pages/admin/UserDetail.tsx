@@ -150,7 +150,7 @@ function UserView(props: { user: User; snapshot: StatusSnapshot; onChanged: () =
         {/* Keyed by the name, so picking another device starts from its route, while a reload keeps the edits. */}
         <Show when={selected()} keyed>
           {(name) => (
-            <section aria-labelledby="route-title" class="space-y-3 rounded-lg border-2 border-accent bg-surface p-4">
+            <section aria-labelledby="route-title" class="space-y-3 rounded-lg border border-line bg-surface p-4">
               <h2 id="route-title" class="font-semibold">
                 {c.users.routeOf(name)}
               </h2>

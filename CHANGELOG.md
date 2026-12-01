@@ -5,7 +5,14 @@ All notable changes to Lotsman are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- The Connections filter is a searchable flat list of devices grouped by user, with each device's
+  exit beside it. The choice shows as removable chips under the title.
+
 ### Added
+- The operator overview has a Devices section: a rate chart with one line per device and a list
+  to switch devices on and off. The choice also filters the total-rate chart, which then sums the
+  shown devices. The window menu moved into the total-rate chart it controls.
 - The web panel has language and light/dark theme controls for operators and users.
   Choices are saved in the browser and apply immediately, including to charts.
   Auto and System follow the browser language and system theme.

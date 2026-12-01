@@ -215,13 +215,12 @@ test("the connections table updates live, sorts and filters by users and devices
   await page.locator("summary").filter({ hasText: "All users and devices" }).click();
   const alice = page.getByRole("group", { name: "alice" });
   const bob = page.getByRole("group", { name: "bob" });
-  const aliceDevices = alice.getByRole("button", { name: "Devices for alice" });
-  await expect(aliceDevices).toHaveAttribute("aria-expanded", "false");
-  await expect(alice.getByRole("checkbox", { name: "phone", exact: true })).toBeHidden();
-  await aliceDevices.click();
-  await alice.getByRole("checkbox", { name: "phone", exact: true }).check();
+  // Devices are listed flat, with the search first, and no disclosure to open.
+  await expect(page.getByRole("searchbox", { name: "Search users and devices" })).toBeFocused();
+  await alice.getByRole("checkbox", { name: /^phone( |$)/ }).check();
   await expect(page).toHaveURL("/admin/connections?peer=peer-1");
   await expect(page.getByRole("status")).toBeHidden();
+  await expect(page.getByRole("list", { name: "Chosen users and devices" })).toHaveText("alice/phone");
   const peers = await table.getByRole("row").locator("td:first-child").allTextContents();
   expect(peers.length).toBeGreaterThan(0);
   expect(new Set(peers)).toEqual(new Set(["alice/phone"]));
@@ -232,19 +231,41 @@ test("the connections table updates live, sorts and filters by users and devices
   const peerNames = () => table.locator("tbody td:first-child").allTextContents().then((names) => [...new Set(names)].sort());
   await expect.poll(peerNames).toEqual(["alice/phone", "bob/laptop", "bob/phone"]);
 
-  await bob.getByRole("button", { name: "Devices for bob" }).click();
-  await bob.getByRole("checkbox", { name: "laptop", exact: true }).uncheck();
+  await bob.getByRole("checkbox", { name: /^laptop( |$)/ }).uncheck();
   await expect(bob.getByRole("checkbox", { name: "All devices for bob" })).toHaveJSProperty("indeterminate", true);
   await expect.poll(peerNames).toEqual(["alice/phone", "bob/phone"]);
+
+  // A search narrows the list; the user's checkbox still stands for all their devices.
+  const search = page.getByRole("searchbox", { name: "Search users and devices" });
+  await search.fill("lap");
+  await expect(alice.getByRole("checkbox", { name: /^phone( |$)/ })).toBeHidden();
+  await expect(alice.getByRole("checkbox", { name: /^laptop( |$)/ })).toBeVisible();
+  await expect(bob.getByRole("checkbox", { name: /^phone( |$)/ })).toBeHidden();
+  await expect(bob.getByRole("checkbox", { name: /^laptop( |$)/ })).toBeVisible();
+  await search.fill("bob");
+  await expect(alice).toBeHidden();
+  await expect(bob.getByRole("checkbox", { name: /^phone( |$)/ })).toBeVisible();
+  await search.fill("zzz");
+  await expect(page.getByText("No matching users or devices.")).toBeVisible();
+  await search.fill("");
+
   await page.keyboard.press("Escape");
   await expect(bob).toBeHidden();
   await expect(page.locator("summary")).toBeFocused();
   await page.reload();
   await expect.poll(peerNames).toEqual(["alice/phone", "bob/phone"]);
 
-  await page.locator("summary").filter({ hasText: "2 selected devices" }).click();
+  // Each choice is a chip; removing one drops it from the filter.
+  const chips = page.getByRole("list", { name: "Chosen users and devices" });
+  await expect(chips.getByRole("listitem")).toHaveText(["alice/phone", "bob/phone"]);
+  await chips.getByRole("button", { name: "Remove alice/phone from the filter" }).click();
+  await expect(page).toHaveURL("/admin/connections?peer=peer-4");
+  await expect.poll(peerNames).toEqual(["bob/phone"]);
+
+  await page.locator("summary").filter({ hasText: "1 selected device" }).click();
   await page.getByRole("button", { name: "Clear filter" }).click();
   await expect(page).toHaveURL("/admin/connections");
+  await expect(chips).toBeHidden();
   await expect(table.getByRole("row")).toHaveCount(26);
   await noSidewaysScroll(page);
 });

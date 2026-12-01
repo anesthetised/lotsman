@@ -91,14 +91,14 @@ function Shell(props: { name: string; children?: JSX.Element }) {
       <header class="border-b border-line bg-surface">
         <div class="mx-auto flex min-h-11 max-w-7xl flex-wrap items-center gap-x-6 gap-y-1 px-4 py-1">
           <span class="font-semibold">{t.app.name}</span>
-          <nav aria-label={t.admin.nav} class="flex flex-wrap gap-1">
+          <nav aria-label={t.admin.nav} class="order-last -mx-2 flex w-full gap-1 overflow-x-auto px-2 sm:order-none sm:mx-0 sm:w-auto sm:px-0">
             {link("/admin", () => t.admin.upstreams, "/admin/upstreams/")}
             {link("/admin/users", () => t.admin.users, "/admin/users/")}
             {link("/admin/connections", () => t.admin.connections)}
             {link("/admin/incidents", () => t.admin.incidents, undefined, <OpenIncidents />)}
             {link("/admin/passkeys", () => t.admin.passkeys)}
           </nav>
-          <div class="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1">
+          <div class="ml-auto flex items-center gap-x-3">
             <DisplayPreferences />
             <span class="hidden text-muted sm:inline">{t.auth.signedInAs(props.name)}</span>
             <button type="button" class={buttonClass("ghost")} onClick={signOut}>

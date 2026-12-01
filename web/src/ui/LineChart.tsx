@@ -4,7 +4,7 @@
 
 import "uplot/dist/uPlot.min.css";
 import type { JSX } from "@solidjs/web";
-import { createEffect, onSettled } from "solid-js";
+import { createEffect, onSettled, untrack } from "solid-js";
 import uPlot from "uplot";
 import { useI18n, type Locale } from "../i18n";
 import { usePreferences } from "../preferences";
@@ -24,6 +24,7 @@ export interface ChartSeries {
 export interface LineChartProps {
   /** Columns in uPlot's layout: `[unix seconds, ...one array per series]`; null is a gap. */
   data: (number | null)[][];
+  /** The plot is rebuilt when this array changes, so keep it stable (a memo) while the series stay the same. */
   series: readonly ChartSeries[];
   /** Formats y values on the axis. */
   format: (value: number) => string;
@@ -70,6 +71,8 @@ export function LineChart(props: LineChartProps) {
       width,
       height: props.height ?? 200,
       legend: { show: false },
+      // The last tick label is centred on its tick and would be cut off at the edge.
+      padding: [null, 40, null, null],
       cursor: { show: false },
       tzDate: timeZone ? (seconds) => uPlot.tzDate(new Date(seconds * 1000), timeZone) : undefined,
       scales: { y: { range: (_u, _min, max) => [0, Math.max(max, 1)] } },
@@ -94,11 +97,11 @@ export function LineChart(props: LineChartProps) {
   };
 
   // The canvas captures CSS colours and Intl tick formats at construction.
-  // Rebuild only the plot on a display change, retaining the live data window.
+  // Rebuild only the plot on a display or series change, retaining the live data window.
   createEffect(
-    () => [lang.locale, prefs.theme()] as const,
+    () => [lang.locale, prefs.theme(), props.series] as const,
     ([locale]) => {
-      const current = new uPlot(options(el.clientWidth, locale), props.data as uPlot.AlignedData, el);
+      const current = untrack(() => new uPlot(options(el.clientWidth, locale), props.data as uPlot.AlignedData, el));
       plot = current;
       return () => current.destroy();
     },
@@ -112,7 +115,10 @@ export function LineChart(props: LineChartProps) {
 
   createEffect(
     () => props.data,
-    (data) => plot?.setData(data as uPlot.AlignedData),
+    // A new series list and its data arrive together; skip data of the old shape until the plot is rebuilt.
+    (data) => {
+      if (plot && data.length === plot.series.length) plot.setData(data as uPlot.AlignedData);
+    },
   );
 
   return (

@@ -5,7 +5,7 @@
 import { durationMs, timestampMs } from "@bufbuild/protobuf/wkt";
 import { createMemo, createSignal, Errored, For, Loading, Show } from "solid-js";
 import { api } from "../../api/client";
-import { appendKeyed, appendRow, createLive, num } from "../../api/live";
+import { appendKeyed, createLive, num } from "../../api/live";
 import { type StatusSnapshot, UpstreamKind, type UpstreamStatus } from "../../gen/lotsman/v1/status_pb";
 import { useI18n } from "../../i18n";
 import { useConsoleI18n } from "../../i18n/console";
@@ -14,6 +14,8 @@ import { LineChart } from "../../ui/LineChart";
 import { Sparkline } from "../../ui/Sparkline";
 import { StateBadge } from "../../ui/StateBadge";
 import { Availability } from "../Availability";
+import { DeviceTraffic } from "./DeviceTraffic";
+import { appendSample, type RateSample, totalColumns } from "./deviceRates";
 import { LiveError } from "../LiveError";
 import { kindLabel, stateLabel, stateLevel } from "../upstream";
 import { IncidentBadge } from "./IncidentList";
@@ -43,56 +45,73 @@ function LiveOverview() {
   );
   const showExpiry = createMemo(() => snapshot().upstreams.some((u) => u.expiresAt));
   const [window, setWindow] = createSignal<Window>("1");
+  // Devices the operator switched off in the device list; they filter both charts.
+  const [hidden, setHidden] = createSignal<ReadonlySet<string>>(new Set());
 
-  // Keep the longest window; the chart shows its tail.
-  const totals = createMemo<number[][]>((prev) => {
+  // Keep the longest window; the charts show its tail.
+  const history = createMemo<RateSample[]>((prev) => {
     const s = snapshot();
-    const time = s.time ? timestampMs(s.time) / 1000 : 0;
-    return appendRow(prev, [time, num(s.total?.downRate), num(s.total?.upRate)], 15 * 60);
+    const rate = (traffic?: { downRate: bigint; upRate: bigint }) => ({ down: num(traffic?.downRate), up: num(traffic?.upRate) });
+    return appendSample(
+      prev,
+      { time: s.time ? timestampMs(s.time) / 1000 : 0, total: rate(s.total), peers: new Map(s.peers.map((p) => [p.peerId, rate(p.traffic)])) },
+      15 * 60,
+    );
   });
-  const chart = createMemo(() => totals().map((column) => column.slice(-Number(window()) * 60)));
+  const windowed = createMemo(() => history().slice(-Number(window()) * 60));
+  // The devices the total chart sums; undefined while none is switched off, then it is the gateway's own total.
+  const visible = createMemo(() => {
+    const peers = snapshot().peers;
+    return peers.some((p) => hidden().has(p.peerId)) ? new Set(peers.filter((p) => !hidden().has(p.peerId)).map((p) => p.peerId)) : undefined;
+  });
+  const chart = createMemo(() => totalColumns(windowed(), visible()));
+  const latest = (column: number[] | undefined) => column?.at(-1) ?? 0;
   const trends = createMemo<Record<string, number[]>>((prev) =>
     appendKeyed(prev, Object.fromEntries(snapshot().upstreams.map((u) => [u.name, num(u.traffic?.downRate)])), 60),
   );
+  const chartSeries = createMemo(() => [
+    { label: t.traffic.down, color: "--color-chart-down" },
+    { label: t.traffic.up, color: "--color-chart-up" },
+  ]);
 
   return (
     <div class="space-y-4">
-      <Totals snapshot={snapshot()} />
+      <h1 class="text-lg font-semibold">{t.admin.upstreams}</h1>
 
-      <div class="flex items-center justify-between gap-4">
-        <h1 class="text-lg font-semibold">{t.admin.upstreams}</h1>
-        <ChoiceMenu
-          label={
-            <>
-              {t.admin.window}: {t.admin.windowMinutes(Number(window()))}
-            </>
-          }
-          value={window()}
-          choices={windows.map((w) => ({ value: w, label: t.admin.windowMinutes(Number(w)) }))}
-          onChange={setWindow}
-        />
-      </div>
+      <Totals snapshot={snapshot()} />
 
       <section class="rounded-lg border border-line bg-surface p-3">
         <LineChart
           data={chart()}
-          series={[
-            { label: t.traffic.down, color: "--color-chart-down" },
-            { label: t.traffic.up, color: "--color-chart-up" },
-          ]}
+          series={chartSeries()}
           format={fmt.rate}
           height={180}
           caption={
-            <span class="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <span class="font-medium">{t.admin.totalChart}</span>
-              <span class="tabular-nums">
-                <span aria-hidden="true" class="mr-1 inline-block size-2 rounded-full bg-chart-down" />
-                {t.traffic.down}: {fmt.rate(num(snapshot().total?.downRate))}
+            <span class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <span class="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <span class="font-medium">{t.admin.totalChart}</span>
+                <Show when={visible()}>
+                  {(ids) => <span class="text-muted">{c.devices.showing(ids().size, snapshot().peers.length)}</span>}
+                </Show>
+                <span class="tabular-nums">
+                  <span aria-hidden="true" class="mr-1 inline-block size-2 rounded-full bg-chart-down" />
+                  {t.traffic.down}: {fmt.rate(latest(chart()[1]))}
+                </span>
+                <span class="tabular-nums">
+                  <span aria-hidden="true" class="mr-1 inline-block size-2 rounded-full bg-chart-up" />
+                  {t.traffic.up}: {fmt.rate(latest(chart()[2]))}
+                </span>
               </span>
-              <span class="tabular-nums">
-                <span aria-hidden="true" class="mr-1 inline-block size-2 rounded-full bg-chart-up" />
-                {t.traffic.up}: {fmt.rate(num(snapshot().total?.upRate))}
-              </span>
+              <ChoiceMenu
+                label={
+                  <>
+                    {t.admin.window}: {t.admin.windowMinutes(Number(window()))}
+                  </>
+                }
+                value={window()}
+                choices={windows.map((w) => ({ value: w, label: t.admin.windowMinutes(Number(w)) }))}
+                onChange={setWindow}
+              />
             </span>
           }
         />
@@ -133,6 +152,8 @@ function LiveOverview() {
           </tbody>
         </table>
       </section>
+
+      <DeviceTraffic peers={snapshot().peers} history={windowed()} hidden={hidden()} onHiddenChange={setHidden} />
     </div>
   );
 }
