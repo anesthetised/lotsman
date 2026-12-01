@@ -198,6 +198,30 @@ var migrations = []string{
 		exhausted   INTEGER NOT NULL,
 		expires_at  TEXT
 	) WITHOUT ROWID;`,
+	// The host's load, a minute at a time and an hour for what is older, like
+	// the other history (see host_history.go).
+	`CREATE TABLE host_samples (
+		ts          INTEGER NOT NULL PRIMARY KEY,
+		cpu         REAL NOT NULL,
+		load1       REAL NOT NULL,
+		mem_used    INTEGER NOT NULL,
+		swap_used   INTEGER NOT NULL,
+		conntrack   INTEGER NOT NULL,
+		rx_bytes    INTEGER NOT NULL,
+		tx_bytes    INTEGER NOT NULL,
+		rss         INTEGER NOT NULL
+	) WITHOUT ROWID;
+	CREATE TABLE host_hour_samples (
+		ts          INTEGER NOT NULL PRIMARY KEY,
+		cpu         REAL NOT NULL,
+		load1       REAL NOT NULL,
+		mem_used    INTEGER NOT NULL,
+		swap_used   INTEGER NOT NULL,
+		conntrack   INTEGER NOT NULL,
+		rx_bytes    INTEGER NOT NULL,
+		tx_bytes    INTEGER NOT NULL,
+		rss         INTEGER NOT NULL
+	) WITHOUT ROWID;`,
 }
 
 type User struct {

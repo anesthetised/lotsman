@@ -32,6 +32,7 @@ import (
 type fakeSource struct {
 	ConnectionSource
 	HistorySource  // none unless a test sets one
+	HostSource     // none unless a test sets one
 	IncidentSource // none unless a test sets one
 	Users          // none unless a test sets one
 
@@ -290,6 +291,8 @@ func TestUnimplemented(t *testing.T) {
 		lotsmanv1connect.UserSelfServiceUpstreamHistoryProcedure,
 		lotsmanv1connect.UserSelfServicePeerHistoryProcedure,
 		lotsmanv1connect.IncidentServiceListProcedure,
+		lotsmanv1connect.HostServiceWatchProcedure,
+		lotsmanv1connect.HostServiceHistoryProcedure,
 	}
 	s := NewServer(newFakeSource(daemon.Status{}))
 	var registered []string

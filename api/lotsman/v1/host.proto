@@ -1,0 +1,106 @@
+// The lotsman.v1 control API: the host the daemon runs on. Operator only.
+// See status.proto for where it is served.
+syntax = "proto3";
+
+package lotsman.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/anesthetised/lotsman/api/lotsman/v1;lotsmanv1";
+
+service HostService {
+  // A snapshot now and then every `interval` (default 1 s, min 1 s).
+  rpc Watch(WatchHostRequest) returns (stream HostSnapshot);
+  // The host's load a minute at a time, or an hour for what is older.
+  rpc History(HostHistoryRequest) returns (HostHistoryResponse);
+}
+
+message WatchHostRequest {
+  google.protobuf.Duration interval = 1;
+}
+
+// What the host is doing now. Rates and percentages are over the daemon's
+// last sample (1 s) and are 0 in the first snapshot, which has nothing to
+// compare with. A message that is unset was not readable on this host.
+message HostSnapshot {
+  google.protobuf.Timestamp time = 1;
+  string kernel = 2;
+  string version = 3; // Lotsman's
+  google.protobuf.Duration uptime = 4;
+  uint32 cpus = 5;
+  float cpu_percent = 6; // the whole host, 0..100
+  float load1 = 7;
+  float load5 = 8;
+  float load15 = 9;
+  HostMemory memory = 10;
+  repeated HostInterface interfaces = 11; // loopback left out
+  string uplink = 12; // the interface of the default route; "" when there is none
+  HostConntrack conntrack = 13;
+  HostDisk disk = 14;
+  HostProcess process = 15;
+}
+
+message HostMemory {
+  uint64 total_bytes = 1;
+  uint64 available_bytes = 2;
+  uint64 swap_total_bytes = 3;
+  uint64 swap_free_bytes = 4;
+}
+
+message HostInterface {
+  string name = 1;
+  uint64 rx_bytes = 2; // counters since boot
+  uint64 tx_bytes = 3;
+  uint64 rx_rate = 4; // bytes per second
+  uint64 tx_rate = 5;
+  uint64 rx_errors = 6;
+  uint64 tx_errors = 7;
+  uint64 rx_dropped = 8;
+  uint64 tx_dropped = 9;
+}
+
+message HostConntrack {
+  uint64 count = 1;
+  uint64 max = 2;
+}
+
+// The filesystem that holds the daemon's state directory.
+message HostDisk {
+  uint64 total_bytes = 1;
+  uint64 free_bytes = 2;
+  uint64 database_bytes = 3; // lotsman.db and its journal
+}
+
+// The daemon's own process.
+message HostProcess {
+  uint64 rss_bytes = 1;
+  float cpu_percent = 2; // of one core
+  uint32 goroutines = 3;
+  uint32 open_files = 4;
+}
+
+message HostHistoryRequest {
+  google.protobuf.Timestamp from = 1;
+  google.protobuf.Timestamp to = 2;
+  // As in HistoryRequest.
+  google.protobuf.Duration step = 3;
+}
+
+message HostHistoryResponse {
+  google.protobuf.Duration step = 1;
+  repeated HostSample samples = 2;
+}
+
+// One step: the gauges are means over it and the bytes are sums.
+message HostSample {
+  google.protobuf.Timestamp time = 1;
+  float cpu_percent = 2;
+  float load1 = 3;
+  uint64 memory_used_bytes = 4; // total − available
+  uint64 swap_used_bytes = 5;
+  uint64 conntrack = 6;
+  uint64 uplink_rx_bytes = 7;
+  uint64 uplink_tx_bytes = 8;
+  uint64 process_rss_bytes = 9;
+}

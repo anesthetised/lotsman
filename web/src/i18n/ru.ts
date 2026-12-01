@@ -38,6 +38,7 @@ export const ru: Dict = {
     nav: "Оператор",
     upstreams: "Выходы",
     users: "Пользователи",
+    server: "Сервер",
     connections: "Соединения",
     incidents: "Инциденты",
     openIncidents: (n: number) => `открытых: ${n}`,

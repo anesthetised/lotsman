@@ -45,6 +45,7 @@ func (everyoneOperator) User(*http.Request) (string, error) { return "", nil }
 // any name. The test never calls the connection service. Its users are nil
 // unless a test sets them; their peers are in the status, routed nowhere.
 type panelSource struct {
+	control.HostSource
 	control.IncidentSource
 	*controltest.Users
 }

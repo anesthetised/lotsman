@@ -30,6 +30,7 @@ import (
 // them.
 type fakeSource struct {
 	control.HistorySource
+	control.HostSource
 	control.IncidentSource
 	*controltest.Users
 }
