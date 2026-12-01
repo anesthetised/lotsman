@@ -41,6 +41,7 @@ func (p *Proc) Read(now time.Time) Snapshot {
 	}
 	s.Uptime = parseUptime(p.file("proc/uptime"))
 	s.CPUs, s.cpuTotal, s.cpuIdle = parseStat(p.file("proc/stat"))
+	s.CPUBusySeconds, s.CPUIdleSeconds = float64(s.cpuTotal-s.cpuIdle)/clockTicks, float64(s.cpuIdle)/clockTicks
 	s.Load = parseLoad(p.file("proc/loadavg"))
 	s.Memory = parseMeminfo(p.file("proc/meminfo"))
 	s.Interfaces = parseNetDev(p.file("proc/net/dev"))
@@ -93,6 +94,7 @@ func (p *Proc) process(host *Snapshot) Process {
 	}
 	ticks, rssPages := parseSelfStat(p.file("proc/self/stat"))
 	host.procTicks = ticks
+	pr.CPUSeconds = float64(ticks) / clockTicks
 	page := p.PageSize
 	if page == 0 {
 		page = os.Getpagesize()

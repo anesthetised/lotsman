@@ -117,6 +117,8 @@ type Daemon struct {
 	transfers         map[*Upstream]*transferState // throughput health while health.transfer is set
 	speeds            map[*Upstream]*speedState    // speed tests while health.speed is set
 	incidents         map[incidentKey]*openIncident
+	incidentsOpened   map[incidentKey]uint64 // incidents opened since the daemon started, for metrics
+	started           time.Time
 	expiries          map[string]time.Time
 	outlineUsage      map[string]store.OutlineUsage
 	subscriptionTimer *time.Timer
@@ -141,24 +143,26 @@ func New(d Deps) *Daemon {
 		probe: d.Probe, probeDNS: d.ProbeDNS, transfer: d.Transfer, upload: d.Upload, runProxy: runProxy, log: d.Log,
 		interfaceCounters: d.Counters, hostReader: d.Host,
 
-		assignments:    map[netip.Addr]string{},
-		unroutePending: map[netip.Addr]bool{},
-		devicePeers:    map[awgconf.Key]store.Peer{},
-		aliveFailed:    map[string]string{},
-		appliedAlive:   map[*Upstream]bool{},
-		notUp:          map[*Upstream]bool{},
-		failures:       map[failure]string{},
-		fetched:        map[string]time.Time{},
-		transfers:      map[*Upstream]*transferState{},
-		speeds:         map[*Upstream]*speedState{},
-		incidents:      map[incidentKey]*openIncident{},
-		wake:           make(chan struct{}, 1),
-		ready:          make(chan struct{}),
-		rounds:         make(chan struct{}, 1),
-		probes:         map[string]*[2]uint64{},
-		transferCounts: map[transferCount]*[2]uint64{},
-		reroutes:       map[string]uint64{},
-		restarts:       map[string]uint64{},
+		assignments:     map[netip.Addr]string{},
+		unroutePending:  map[netip.Addr]bool{},
+		devicePeers:     map[awgconf.Key]store.Peer{},
+		aliveFailed:     map[string]string{},
+		appliedAlive:    map[*Upstream]bool{},
+		notUp:           map[*Upstream]bool{},
+		failures:        map[failure]string{},
+		fetched:         map[string]time.Time{},
+		transfers:       map[*Upstream]*transferState{},
+		speeds:          map[*Upstream]*speedState{},
+		incidents:       map[incidentKey]*openIncident{},
+		incidentsOpened: map[incidentKey]uint64{},
+		started:         time.Now(),
+		wake:            make(chan struct{}, 1),
+		ready:           make(chan struct{}),
+		rounds:          make(chan struct{}, 1),
+		probes:          map[string]*[2]uint64{},
+		transferCounts:  map[transferCount]*[2]uint64{},
+		reroutes:        map[string]uint64{},
+		restarts:        map[string]uint64{},
 	}
 }
 

@@ -466,6 +466,15 @@ func TestDaemon(t *testing.T) {
 	if v, _ := metric(m, "lotsman_build_info", metrics.Label{Name: "version", Value: "test"}); v != 1 {
 		t.Error("build_info missing or wrong version")
 	}
+	// Both devices are routed and none has shaken hands.
+	for name, want := range map[string]float64{"lotsman_users_with_devices": 1, "lotsman_peers": 2, "lotsman_peers_connected": 0, "lotsman_peers_blocked": 0} {
+		if v, ok := metric(m, name); !ok || v != want {
+			t.Errorf("%s = %v, %v; want %v", name, v, ok, want)
+		}
+	}
+	if v, ok := metric(m, "lotsman_peer_connected", metrics.Label{Name: "user", Value: "alice"}, metrics.Label{Name: "device", Value: "eu"}); !ok || v != 0 {
+		t.Errorf("peer_connected{alice,eu} = %v, %v", v, ok)
+	}
 
 	// NL dies: the eu device falls back to DE, the nl-only device is blocked.
 	h.setHealthy("lm-up-nl", false)
@@ -491,6 +500,9 @@ func TestDaemon(t *testing.T) {
 	m = h.d.Metrics()
 	if v, _ := metric(m, "lotsman_upstream_up", up); v != 0 {
 		t.Error("upstream_up{nl} still 1 after it died")
+	}
+	if v, ok := metric(m, "lotsman_peers_blocked"); !ok || v != 1 {
+		t.Errorf("peers_blocked = %v, %v; want the nl-only device", v, ok)
 	}
 	if v, ok := metric(m, "lotsman_reroutes_total", metrics.Label{Name: "upstream", Value: "de"}); !ok || v != 1 {
 		t.Errorf("reroutes_total{de} = %v, %v", v, ok)

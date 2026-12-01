@@ -10,6 +10,9 @@ All notable changes to Lotsman are documented here. The format follows
   exit beside it. The choice shows as removable chips under the title.
 
 ### Added
+- Richer Prometheus metrics: client counts and per-device connection state, open and opened
+  incidents, the host's CPU time, load, memory, network interfaces with their errors and drops,
+  conntrack and disk, the database size, and the daemon's `process_*` and `go_*` series.
 - A Server page in the operator panel and `HostService` (`Watch`, `History`): the host's CPU, load,
   memory, swap, conntrack, disk, uptime, network interfaces and the daemon's own process, live and
   as a history kept a minute at a time in `lotsman.db` with the other history's retention.

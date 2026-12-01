@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"runtime"
 	"time"
 
 	"github.com/anesthetised/lotsman/internal/awgconf"
@@ -38,16 +39,63 @@ var Families = []metrics.Family{
 	{Name: "lotsman_reroutes_total", Type: "counter", Help: "Times a client was routed to the upstream, including the first time."},
 	{Name: "lotsman_reloads_total", Type: "counter", Help: "Configuration reloads by result."},
 	{Name: "lotsman_firewall_repairs_total", Type: "counter", Help: "Times firewall rules removed by another tool were reinstalled."},
+
+	{Name: "lotsman_users_with_devices", Type: "gauge", Help: "Users that have at least one device."},
+	{Name: "lotsman_peers", Type: "gauge", Help: "Client devices."},
+	{Name: "lotsman_peers_connected", Type: "gauge", Help: "Client devices with a handshake in the last 3 minutes."},
+	{Name: "lotsman_peers_blocked", Type: "gauge", Help: "Client devices that no upstream fits: their traffic is dropped."},
+	{Name: "lotsman_peer_connected", Type: "gauge", Help: "1 while the client has a handshake in the last 3 minutes."},
+	{Name: "lotsman_incidents_open", Type: "gauge", Help: "Incidents open now, by upstream and kind."},
+	{Name: "lotsman_incidents_opened_total", Type: "counter", Help: "Incidents opened since the daemon started, by upstream and kind."},
+
+	{Name: "lotsman_host_cpus", Type: "gauge", Help: "Logical CPUs of the host."},
+	{Name: "lotsman_host_cpu_seconds_total", Type: "counter", Help: "CPU time of all the host's cores by mode, busy or idle."},
+	{Name: "lotsman_host_load1", Type: "gauge", Help: "Load average over 1 minute."},
+	{Name: "lotsman_host_load5", Type: "gauge", Help: "Load average over 5 minutes."},
+	{Name: "lotsman_host_load15", Type: "gauge", Help: "Load average over 15 minutes."},
+	{Name: "lotsman_host_memory_total_bytes", Type: "gauge", Help: "Physical memory."},
+	{Name: "lotsman_host_memory_available_bytes", Type: "gauge", Help: "Memory available to programs without swapping."},
+	{Name: "lotsman_host_swap_total_bytes", Type: "gauge", Help: "Swap space."},
+	{Name: "lotsman_host_swap_free_bytes", Type: "gauge", Help: "Swap space not in use."},
+	{Name: "lotsman_host_uptime_seconds", Type: "gauge", Help: "Time since the host booted."},
+	{Name: "lotsman_host_network_receive_bytes_total", Type: "counter", Help: "Bytes received by a network interface, loopback excluded."},
+	{Name: "lotsman_host_network_transmit_bytes_total", Type: "counter", Help: "Bytes sent by a network interface."},
+	{Name: "lotsman_host_network_receive_errors_total", Type: "counter", Help: "Receive errors of a network interface."},
+	{Name: "lotsman_host_network_transmit_errors_total", Type: "counter", Help: "Transmit errors of a network interface."},
+	{Name: "lotsman_host_network_receive_dropped_total", Type: "counter", Help: "Packets dropped on receive by a network interface."},
+	{Name: "lotsman_host_network_transmit_dropped_total", Type: "counter", Help: "Packets dropped on transmit by a network interface."},
+	{Name: "lotsman_host_conntrack_entries", Type: "gauge", Help: "Entries of the connection tracking table."},
+	{Name: "lotsman_host_conntrack_limit", Type: "gauge", Help: "Size limit of the connection tracking table."},
+	{Name: "lotsman_host_disk_total_bytes", Type: "gauge", Help: "Size of the filesystem holding the state directory."},
+	{Name: "lotsman_host_disk_free_bytes", Type: "gauge", Help: "Free space of the filesystem holding the state directory."},
+	{Name: "lotsman_database_size_bytes", Type: "gauge", Help: "Size of lotsman.db with its write-ahead log."},
+
+	{Name: "process_cpu_seconds_total", Type: "counter", Help: "CPU time the daemon used."},
+	{Name: "process_resident_memory_bytes", Type: "gauge", Help: "Resident memory of the daemon."},
+	{Name: "process_open_fds", Type: "gauge", Help: "Open file descriptors of the daemon."},
+	{Name: "process_start_time_seconds", Type: "gauge", Help: "Unix time the daemon started."},
+	{Name: "go_goroutines", Type: "gauge", Help: "Goroutines of the daemon."},
+	{Name: "go_memstats_alloc_bytes", Type: "gauge", Help: "Bytes of live and not yet collected heap objects."},
+	{Name: "go_memstats_heap_inuse_bytes", Type: "gauge", Help: "Heap bytes in use."},
+	{Name: "go_memstats_sys_bytes", Type: "gauge", Help: "Bytes the Go runtime obtained from the system."},
+	{Name: "go_gc_cycles_total", Type: "counter", Help: "Completed garbage collections."},
+	{Name: "go_gc_pause_seconds_total", Type: "counter", Help: "Total time the program was paused for garbage collection."},
 }
 
 // Metrics is the current snapshot for the Prometheus endpoint.
 func (d *Daemon) Metrics() []metrics.Sample {
+	return append(d.daemonMetrics(), d.hostMetrics()...)
+}
+
+func sample(name string, value float64, labels ...metrics.Label) metrics.Sample {
+	return metrics.Sample{Name: name, Labels: labels, Value: value}
+}
+
+// daemonMetrics are the upstreams', clients' and incidents' series, read under d.mu.
+func (d *Daemon) daemonMetrics() []metrics.Sample {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	sample := func(name string, value float64, labels ...metrics.Label) metrics.Sample {
-		return metrics.Sample{Name: name, Labels: labels, Value: value}
-	}
 	out := []metrics.Sample{
 		sample("lotsman_build_info", 1, metrics.Label{Name: "version", Value: d.version}),
 		sample("lotsman_client_mtu", float64(d.clientMTU())),
@@ -68,6 +116,12 @@ func (d *Daemon) Metrics() []metrics.Sample {
 		if now.Sub(handshakes[key]) < ActiveWindow {
 			active[name]++
 		}
+	}
+	for key, n := range d.incidentsOpened {
+		labels := []metrics.Label{{Name: "upstream", Value: key.upstream}, {Name: "kind", Value: string(key.kind)}}
+		out = append(out,
+			sample("lotsman_incidents_opened_total", float64(n), labels...),
+			sample("lotsman_incidents_open", boolean(d.incidents[key] != nil), labels...))
 	}
 	for _, u := range d.ups {
 		up := metrics.Label{Name: "upstream", Value: u.Name}
@@ -130,8 +184,22 @@ func (d *Daemon) Metrics() []metrics.Sample {
 			status[p.PublicKey] = p
 		}
 	}
+	users, connected, blocked := map[string]bool{}, 0, 0
 	for key, p := range d.devicePeers {
 		labels := []metrics.Label{{Name: "user", Value: p.User}, {Name: "device", Value: p.Device}}
+		users[p.User] = true
+		_, routed := d.assignments[p.IP]
+		if !routed {
+			blocked++
+		}
+		online := false
+		if st, ok := status[key]; ok {
+			online = !st.LastHandshake.IsZero() && now.Sub(st.LastHandshake) < ActiveWindow
+		}
+		if online {
+			connected++
+		}
+		out = append(out, sample("lotsman_peer_connected", boolean(online), labels...))
 		if st, ok := status[key]; ok {
 			out = append(out,
 				sample("lotsman_peer_receive_bytes_total", float64(st.RxBytes), labels...),
@@ -143,7 +211,12 @@ func (d *Daemon) Metrics() []metrics.Sample {
 			out = append(out, sample("lotsman_peer_upstream", 1, append(labels, metrics.Label{Name: "upstream", Value: name})...))
 		}
 	}
-	return out
+	return append(out,
+		sample("lotsman_users_with_devices", float64(len(users))),
+		sample("lotsman_peers", float64(len(d.devicePeers))),
+		sample("lotsman_peers_connected", float64(connected)),
+		sample("lotsman_peers_blocked", float64(blocked)),
+	)
 }
 
 func boolean(b bool) float64 {
@@ -158,4 +231,63 @@ func unixOrZero(t time.Time) float64 {
 		return 0
 	}
 	return float64(t.Unix())
+}
+
+// hostMetrics are the host's, the daemon process's and the Go runtime's series. The host's are the
+// sampler's latest reading, so a scrape reads no files.
+func (d *Daemon) hostMetrics() []metrics.Sample {
+	var mem runtime.MemStats
+	runtime.ReadMemStats(&mem)
+	out := []metrics.Sample{
+		sample("process_start_time_seconds", float64(d.started.Unix())),
+		sample("go_goroutines", float64(runtime.NumGoroutine())),
+		sample("go_memstats_alloc_bytes", float64(mem.Alloc)),
+		sample("go_memstats_heap_inuse_bytes", float64(mem.HeapInuse)),
+		sample("go_memstats_sys_bytes", float64(mem.Sys)),
+		sample("go_gc_cycles_total", float64(mem.NumGC)),
+		sample("go_gc_pause_seconds_total", float64(mem.PauseTotalNs)/1e9),
+	}
+	h, ok := d.Host()
+	if !ok {
+		return out
+	}
+	mode := func(m string) metrics.Label { return metrics.Label{Name: "mode", Value: m} }
+	out = append(out,
+		sample("process_cpu_seconds_total", h.Process.CPUSeconds),
+		sample("process_resident_memory_bytes", float64(h.Process.RSS)),
+		sample("process_open_fds", float64(h.Process.OpenFiles)),
+		sample("lotsman_host_cpus", float64(h.CPUs)),
+		sample("lotsman_host_cpu_seconds_total", h.CPUBusySeconds, mode("busy")),
+		sample("lotsman_host_cpu_seconds_total", h.CPUIdleSeconds, mode("idle")),
+		sample("lotsman_host_load1", h.Load[0]),
+		sample("lotsman_host_load5", h.Load[1]),
+		sample("lotsman_host_load15", h.Load[2]),
+		sample("lotsman_host_memory_total_bytes", float64(h.Memory.Total)),
+		sample("lotsman_host_memory_available_bytes", float64(h.Memory.Available)),
+		sample("lotsman_host_swap_total_bytes", float64(h.Memory.SwapTotal)),
+		sample("lotsman_host_swap_free_bytes", float64(h.Memory.SwapFree)),
+		sample("lotsman_host_uptime_seconds", h.Uptime.Seconds()),
+	)
+	for _, i := range h.Interfaces {
+		l := metrics.Label{Name: "interface", Value: i.Name}
+		out = append(out,
+			sample("lotsman_host_network_receive_bytes_total", float64(i.RxBytes), l),
+			sample("lotsman_host_network_transmit_bytes_total", float64(i.TxBytes), l),
+			sample("lotsman_host_network_receive_errors_total", float64(i.RxErrors), l),
+			sample("lotsman_host_network_transmit_errors_total", float64(i.TxErrors), l),
+			sample("lotsman_host_network_receive_dropped_total", float64(i.RxDropped), l),
+			sample("lotsman_host_network_transmit_dropped_total", float64(i.TxDropped), l),
+		)
+	}
+	if c := h.Conntrack; c != nil {
+		out = append(out, sample("lotsman_host_conntrack_entries", float64(c.Count)), sample("lotsman_host_conntrack_limit", float64(c.Max)))
+	}
+	if dk := h.Disk; dk != nil {
+		out = append(out,
+			sample("lotsman_host_disk_total_bytes", float64(dk.Total)),
+			sample("lotsman_host_disk_free_bytes", float64(dk.Free)),
+			sample("lotsman_database_size_bytes", float64(dk.Database)),
+		)
+	}
+	return out
 }
