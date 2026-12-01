@@ -61,15 +61,15 @@ export function ConnectionFilter(props: {
         <span>{active() ? c.connections.selectedDevices(props.count) : c.connections.allPeers}</span>
         <span aria-hidden="true" class="mb-1 size-2 shrink-0 rotate-45 border-r border-b border-muted group-open/filter:mb-0 group-open/filter:-rotate-135" />
       </summary>
-      <div class="right-0 z-10 mt-2 flex max-h-[min(70dvh,28rem)] w-full flex-col overflow-hidden rounded-lg border border-line bg-surface text-sm shadow-lg sm:absolute sm:top-full sm:w-80">
+      <div class="right-0 z-10 mt-2 flex max-h-[min(70dvh,30rem)] w-full flex-col overflow-hidden rounded-lg border border-line bg-surface text-sm shadow-lg sm:absolute sm:top-full sm:w-96">
         <div class="shrink-0 border-b border-line p-2">
-          <input type="search" class="min-h-11 w-full rounded-md border border-line bg-bg px-3" placeholder={c.connections.search}
+          <input type="search" class="min-h-10 w-full rounded-md border border-line bg-bg px-3" placeholder={c.connections.search}
             aria-label={c.connections.search} aria-controls={listId} value={query()}
             ref={(el) => (search = el)}
             onInput={(event) => setQuery(event.currentTarget.value)} />
         </div>
-        <div id={listId} class="min-h-0 overflow-y-auto overscroll-contain p-1.5">
-          <For each={groups()} keyed={(group) => group.user} fallback={<p class="px-2 py-3 text-muted">{c.connections.noMatches}</p>}>
+        <div id={listId} class="min-h-0 divide-y divide-line overflow-y-auto overscroll-contain">
+          <For each={groups()} keyed={(group) => group.user} fallback={<p class="px-4 py-4 text-muted">{c.connections.noMatches}</p>}>
             {(group) => {
               const whole = () => props.filter.users.includes(group().user);
               const checked = (id: string) => whole() || props.filter.peers.includes(id);
@@ -77,22 +77,22 @@ export function ConnectionFilter(props: {
               const all = () => props.peers.filter((peer) => peer.user === group().user);
               const partial = () => !whole() && all().some((peer) => checked(peer.peerId));
               return (
-                <div role="group" aria-label={group().user} class="mb-1">
-                  <label class="flex min-h-11 cursor-pointer items-center gap-3 rounded-md px-2 hover:bg-bg">
+                <div role="group" aria-label={group().user} class="py-1">
+                  <label class="flex min-h-11 cursor-pointer items-center gap-3 px-4 hover:bg-bg sm:min-h-10">
                     <input type="checkbox" class="size-4 shrink-0 accent-accent" checked={whole()} prop:indeterminate={partial()}
                       aria-label={c.connections.userDevices(group().user)}
                       onChange={(event) => chooseUser(group().user, all(), event.currentTarget.checked)} />
-                    <span class="min-w-0 flex-1 truncate font-medium" title={group().user}>{group().user}</span>
+                    <span class="min-w-0 flex-1 truncate font-semibold" title={group().user}>{group().user}</span>
                     <span class="shrink-0 text-xs text-muted tabular-nums">{all().length}</span>
                   </label>
                   <For each={group().peers} keyed={(peer) => peer.peerId}>
                     {(peer) => (
-                      <label class="ml-4 flex min-h-11 cursor-pointer items-center gap-3 rounded-md border-l border-line px-3 hover:bg-bg">
+                      <label class="flex min-h-11 cursor-pointer items-center gap-3 py-1 pr-4 pl-11 hover:bg-bg sm:min-h-9">
                         <input type="checkbox" class="size-4 shrink-0 accent-accent" checked={checked(peer().peerId)}
                           onChange={(event) => choosePeer(group().user, peer().peerId, event.currentTarget.checked)} />
                         <span class="min-w-0 flex-1 wrap-anywhere">{peer().device}</span>
                         <Show when={peer().upstream}>
-                          <span class="shrink-0 text-xs text-muted" title={c.connections.exit}>{peer().upstream}</span>
+                          <span class="shrink-0 text-xs text-muted tabular-nums" title={c.connections.exit}>{peer().upstream}</span>
                         </Show>
                       </label>
                     )}
@@ -103,9 +103,9 @@ export function ConnectionFilter(props: {
           </For>
         </div>
         <Show when={active()}>
-          <div class="flex shrink-0 items-center justify-between gap-3 border-t border-line p-2">
+          <div class="flex shrink-0 items-center justify-between gap-3 border-t border-line px-4 py-2">
             <span class="text-muted">{c.connections.selectedDevices(props.count)}</span>
-            <button type="button" class={[...buttonClass(), "min-h-11 px-3"]} onClick={() => props.onChange({ users: [], peers: [] })}>
+            <button type="button" class={[...buttonClass(), "min-h-10 px-3"]} onClick={() => props.onChange({ users: [], peers: [] })}>
               {c.connections.clearFilter}
             </button>
           </div>
