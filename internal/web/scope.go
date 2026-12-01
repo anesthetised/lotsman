@@ -44,6 +44,9 @@ var Scopes = map[string]Scope{
 	lotsmanv1connect.HistoryServiceUpstreamProcedure: Operator,
 	lotsmanv1connect.HistoryServicePeerProcedure:     Operator,
 
+	lotsmanv1connect.HostServiceWatchProcedure:   Operator,
+	lotsmanv1connect.HostServiceHistoryProcedure: Operator,
+
 	lotsmanv1connect.ConnectionServiceWatchProcedure: Operator,
 
 	lotsmanv1connect.IncidentServiceListProcedure: Operator,

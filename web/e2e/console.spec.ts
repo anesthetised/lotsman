@@ -285,6 +285,36 @@ test("a device's connections open from its user's page", async ({ page }) => {
   await expect(page.getByRole("table", { name: "Open connections" })).toBeVisible();
 });
 
+test("the server page shows the host's load now and in charts", async ({ page }) => {
+  await page.goto("/admin");
+  await page.getByRole("navigation", { name: "Operator" }).getByRole("link", { name: "Server" }).click();
+  await expect(page).toHaveURL("/admin/server");
+  await expect(page.getByRole("heading", { level: 1, name: "Server" })).toBeVisible();
+
+  const now = page.getByRole("region", { name: "Server now" });
+  await expect(now.getByText("2 cores")).toBeVisible();
+  await expect(now.getByText("Connections tracked")).toBeVisible();
+  await expect(now.getByText("6.8.0-fake")).toBeVisible();
+
+  // Live charts: CPU, load, memory, the uplink and conntrack.
+  const charts = page.getByRole("region", { name: "Load" });
+  await expect(charts.locator("canvas")).toHaveCount(5);
+  await expect(charts.getByText("Uplink traffic")).toBeVisible();
+
+  // The interfaces, the uplink marked, and the daemon's own process.
+  const interfaces = page.getByRole("table", { name: "Network interfaces" });
+  await expect(interfaces.getByRole("row", { name: /^eth0 uplink/ })).toBeVisible();
+  await expect(interfaces.getByRole("row", { name: /^lm0/ })).toBeVisible();
+  await expect(page.getByRole("region", { name: "The daemon" }).getByText("Goroutines")).toBeVisible();
+
+  // A history window loads from the daemon's history.
+  await charts.getByRole("button", { name: /Window/ }).click();
+  await page.getByRole("menuitemradio", { name: "24 hours" }).click();
+  await expect(charts.locator("canvas")).toHaveCount(5);
+  await expect(charts.getByRole("alert")).toBeHidden();
+  await noSidewaysScroll(page);
+});
+
 test("the incident log: the count in the navigation, open ones first, a filter by upstream", async ({ page }) => {
   await page.goto("/admin");
   const nav = page.getByRole("navigation", { name: "Operator" });

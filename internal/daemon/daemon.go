@@ -21,6 +21,7 @@ import (
 	"github.com/anesthetised/lotsman/internal/config"
 	"github.com/anesthetised/lotsman/internal/dataplane"
 	"github.com/anesthetised/lotsman/internal/health"
+	"github.com/anesthetised/lotsman/internal/host"
 	"github.com/anesthetised/lotsman/internal/mtu"
 	"github.com/anesthetised/lotsman/internal/policy"
 	"github.com/anesthetised/lotsman/internal/proxy"
@@ -56,6 +57,7 @@ type Deps struct {
 	Transfer  TransferFunc // every upstream, when health.transfer or health.speed is set
 	Upload    UploadFunc   // every upstream, when health.transfer.upload_url or health.speed is set
 	Counters  CountersFunc // upstream interfaces' byte counters; none when nil
+	Host      host.Reader  // the machine's load; procfs when nil
 	// Proxy runs proxy upstreams' stacks: proxy.InProcess when nil, as in
 	// tests on netstack TUNs, which have no descriptor to hand to a helper
 	// process; serve runs each in a helper (internal/proxy/helper).
@@ -77,6 +79,10 @@ type Daemon struct {
 	log      *slog.Logger
 
 	interfaceCounters CountersFunc
+	hostReader        host.Reader
+	hostMu            sync.Mutex // guards hostSnap and hostOK, which the host sampler writes
+	hostSnap          host.Snapshot
+	hostOK            bool
 	sampler           traffic.Sampler // the traffic of peers and upstreams; Run starts it
 
 	transferRuns sync.WaitGroup // transfer probes and speed tests in flight; Run waits for them
@@ -133,7 +139,7 @@ func New(d Deps) *Daemon {
 	return &Daemon{
 		version: d.Version, cfg: d.Config, id: d.Identity, store: d.Store, dp: d.Dataplane, newTUN: d.NewTUN,
 		probe: d.Probe, probeDNS: d.ProbeDNS, transfer: d.Transfer, upload: d.Upload, runProxy: runProxy, log: d.Log,
-		interfaceCounters: d.Counters,
+		interfaceCounters: d.Counters, hostReader: d.Host,
 
 		assignments:    map[netip.Addr]string{},
 		unroutePending: map[netip.Addr]bool{},
@@ -197,6 +203,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	defer d.transferRuns.Wait()
 	defer d.watchSendErrors(ctx)()
 	defer d.sampleTraffic(ctx)() // stopped before d.stop closes the devices
+	defer d.sampleHost(ctx)()
 	defer d.recordHistory(ctx)() // reads the sampler and the trackers, so it stops first too
 	// Stopped before d.stop, so no repair races the teardown.
 	watchCtx, stopWatch := context.WithCancel(ctx)

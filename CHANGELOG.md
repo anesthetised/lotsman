@@ -10,6 +10,9 @@ All notable changes to Lotsman are documented here. The format follows
   exit beside it. The choice shows as removable chips under the title.
 
 ### Added
+- A Server page in the operator panel and `HostService` (`Watch`, `History`): the host's CPU, load,
+  memory, swap, conntrack, disk, uptime, network interfaces and the daemon's own process, live and
+  as a history kept a minute at a time in `lotsman.db` with the other history's retention.
 - The operator overview has a Devices section: a rate chart with one line per device and a list
   to switch devices on and off. The choice also filters the total-rate chart, which then sums the
   shown devices. The window menu moved into the total-rate chart it controls.

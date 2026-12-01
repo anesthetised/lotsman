@@ -113,13 +113,22 @@ func (s *Store) Compact(now time.Time, minuteKeep, hourKeep time.Duration) error
 			FROM peer_samples WHERE ts < ?1 GROUP BY peer_id, ts - ts % 3600
 			ON CONFLICT (peer_id, ts) DO UPDATE SET down_bytes = down_bytes + excluded.down_bytes, up_bytes = up_bytes + excluded.up_bytes`,
 		`DELETE FROM peer_samples WHERE ts < ?1`,
+		`INSERT INTO host_hour_samples (ts, cpu, load1, mem_used, swap_used, conntrack, rx_bytes, tx_bytes, rss)
+			SELECT ts - ts % 3600, AVG(cpu), AVG(load1), CAST(ROUND(AVG(mem_used)) AS INTEGER), CAST(ROUND(AVG(swap_used)) AS INTEGER),
+				CAST(ROUND(AVG(conntrack)) AS INTEGER), SUM(rx_bytes), SUM(tx_bytes), CAST(ROUND(AVG(rss)) AS INTEGER)
+			FROM host_samples WHERE ts < ?1 GROUP BY ts - ts % 3600
+			ON CONFLICT (ts) DO UPDATE SET cpu = (cpu + excluded.cpu) / 2, load1 = (load1 + excluded.load1) / 2,
+				mem_used = (mem_used + excluded.mem_used) / 2, swap_used = (swap_used + excluded.swap_used) / 2,
+				conntrack = (conntrack + excluded.conntrack) / 2, rss = (rss + excluded.rss) / 2,
+				rx_bytes = rx_bytes + excluded.rx_bytes, tx_bytes = tx_bytes + excluded.tx_bytes`,
+		`DELETE FROM host_samples WHERE ts < ?1`,
 	} {
 		if _, err := tx.Exec(q, cut); err != nil {
 			return err
 		}
 	}
 	for _, q := range []string{`DELETE FROM upstream_hour_samples WHERE ts < ?`, `DELETE FROM peer_hour_samples WHERE ts < ?`,
-		`DELETE FROM incidents WHERE ended < ?`} {
+		`DELETE FROM host_hour_samples WHERE ts < ?`, `DELETE FROM incidents WHERE ended < ?`} {
 		if _, err := tx.Exec(q, expire); err != nil {
 			return err
 		}

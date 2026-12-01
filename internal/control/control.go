@@ -36,6 +36,7 @@ type Source interface {
 	Traffic() traffic.Snapshot
 	ConnectionSource
 	HistorySource
+	HostSource
 	IncidentSource
 	Users
 	ApplyOutlineUsage(map[string]store.OutlineUsage) error
@@ -51,6 +52,7 @@ func newServer(src Source, connections connectionService) *connect.Server {
 	s := connect.NewServer()
 	lotsmanv1connect.RegisterStatusServiceHandler(s, statusService{src})
 	lotsmanv1connect.RegisterHistoryServiceHandler(s, historyService{src})
+	lotsmanv1connect.RegisterHostServiceHandler(s, hostService{src})
 	lotsmanv1connect.RegisterIncidentServiceHandler(s, incidentService{src})
 	lotsmanv1connect.RegisterConnectionServiceHandler(s, connections)
 	lotsmanv1connect.RegisterUserServiceHandler(s, userService{src})

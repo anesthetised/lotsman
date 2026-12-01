@@ -38,6 +38,7 @@ export const en = {
     nav: "Operator",
     upstreams: "Upstreams",
     users: "Users",
+    server: "Server",
     connections: "Connections",
     incidents: "Incidents",
     openIncidents: (n: number) => `${n} open`,

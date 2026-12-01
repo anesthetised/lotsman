@@ -7,12 +7,14 @@ import { type Duration, durationMs, timestampMs } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, createRouterTransport, type Interceptor, type Transport } from "@connectrpc/connect";
 import { type ConnectionSnapshot, ConnectionService } from "../gen/lotsman/v1/connection_pb";
 import { type HistoryRequest, HistoryService } from "../gen/lotsman/v1/history_pb";
+import { HostService } from "../gen/lotsman/v1/host_pb";
 import { IncidentService } from "../gen/lotsman/v1/incident_pb";
 import { StatusService, TrafficSchema } from "../gen/lotsman/v1/status_pb";
 import { UserService } from "../gen/lotsman/v1/user_pb";
 import { UserSelfService } from "../gen/lotsman/v1/user_self_pb";
 import { createSelfService, type FakeSelfOptions } from "./fakeSelf";
 import { routeValue, Simulation } from "./simulation";
+import { hostHistory, hostSnapshot } from "./simulationHost";
 
 export { FAKE_LINKS, FAKE_USER, withToken } from "./fakeSelf";
 
@@ -95,6 +97,18 @@ export function createFakeTransport(options: FakeOptions = {}): Transport {
     service(HistoryService, {
       upstream: (req) => (operator(), history("upstream", req)),
       peer: (req) => (operator(), history("peer", req)),
+    });
+    service(HostService, {
+      watch: (req, ctx) => {
+        operator();
+        return watch(req.interval, ctx.signal, () => hostSnapshot(clock()));
+      },
+      history: (req) => {
+        operator();
+        const to = req.to ? timestampMs(req.to) : clock();
+        const from = req.from ? timestampMs(req.from) : to - 7 * DAY;
+        return hostHistory(from, to, clock(), req.step ? durationMs(req.step) : 0);
+      },
     });
     service(IncidentService, {
       list: (req) => {

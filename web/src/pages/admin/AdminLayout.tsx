@@ -95,6 +95,7 @@ function Shell(props: { name: string; children?: JSX.Element }) {
             {link("/admin", () => t.admin.upstreams, "/admin/upstreams/")}
             {link("/admin/users", () => t.admin.users, "/admin/users/")}
             {link("/admin/connections", () => t.admin.connections)}
+            {link("/admin/server", () => t.admin.server)}
             {link("/admin/incidents", () => t.admin.incidents, undefined, <OpenIncidents />)}
             {link("/admin/passkeys", () => t.admin.passkeys)}
           </nav>

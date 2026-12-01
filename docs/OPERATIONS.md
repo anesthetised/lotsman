@@ -706,6 +706,8 @@ group and restart. The unit provides `/run/lotsman` (`RuntimeDirectory=lotsman`)
   be read.
 - `HistoryService` (`Upstream`, `Peer`): the [history](#history) of an upstream or a `peer_id`.
   Errors: `invalid_argument` for a bad range or step, `not_found` for an unknown name.
+- `HostService` (`Watch`, `History`): the [host's load](#the-server-page), live and from the history.
+  Errors: `invalid_argument` for a bad range or step.
 - `UserService` (`List`, `AddUser`, `SetRights`, `AddDevice`, `SetRoute`, `RemoveDevice`,
   `RemoveUser`, `GetConfig`, `IssueLink`, `RevokeLink`): users, their [rights](#rights), devices
   with their [routes](#routes), configs and [links](#user-links), with the CLI's checks.
@@ -1024,6 +1026,24 @@ scrape_configs:
     static_configs:
       - targets: ["10.77.0.1:9100"]
 ```
+
+## The server page
+
+The panel's **Server** page shows the machine the daemon runs on: CPU, load average, memory and
+swap, the connection tracking table, the disk of the state directory, uptime, the network
+interfaces and the daemon's own process, with charts of CPU, load, memory, the uplink and
+conntrack. The charts show the last 15 minutes live, or an hour, a day, 7 or 90 days from the
+history. It needs nothing but Linux's `/proc`; a part the host does not offer (conntrack on a kernel
+without the module) is left out.
+
+- The daemon reads the host once a second and writes a sample of it each minute to `lotsman.db`,
+  with the same retention as the [history](#history) below (`HostService.History`): gauges as
+  means, the uplink's bytes as sums. The uplink is the interface of the default route; a change of
+  uplink or a counter that went back only restarts the byte count.
+- CPU is the share of all cores that were not idle, so 100 is every core busy. The daemon's
+  process CPU is in cores: 100 is one full core.
+- Memory in use is `MemTotal` less `MemAvailable`, the figure `free` shows as available.
+- The host's load comes in `HostService` for operators only; it is not part of any user's view.
 
 ## History
 
