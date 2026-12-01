@@ -59,6 +59,7 @@ func (d *Daemon) setIncident(upstream string, kind store.IncidentKind, trouble b
 		var id int64
 		if id, err = d.store.OpenIncident(upstream, kind, now, detail, devices); err == nil {
 			d.incidents[key] = &openIncident{id: id, started: now, detail: detail}
+			d.incidentsOpened[key]++
 			d.log.Warn("incident opened", "upstream", upstream, "kind", kind, "devices", devices, "detail", detail)
 		}
 	case trouble && detail != "" && detail != in.detail:

@@ -1016,6 +1016,21 @@ the host can. Changing `metrics.listen` needs a restart.
 | `lotsman_reloads_total` | `result` | `ok` / `error` |
 | `lotsman_firewall_repairs_total` | | firewall reinstalls after another tool removed Lotsman's rules |
 | `lotsman_client_mtu`, `lotsman_build_info{version}` | | |
+| `lotsman_users_with_devices`, `lotsman_peers`, `lotsman_peers_connected`, `lotsman_peers_blocked` | | users with a device, devices, those with a handshake in the last 3 minutes, and those no upstream fits (their traffic is dropped) |
+| `lotsman_peer_connected` | `user`, `device` | 1 while the device has a handshake in the last 3 minutes |
+| `lotsman_incidents_open` | `upstream`, `kind` | 1 while the [incident](#incidents) is open; a series appears with the kind's first incident |
+| `lotsman_incidents_opened_total` | `upstream`, `kind` | incidents opened since the daemon started |
+| `lotsman_host_cpus`, `lotsman_host_cpu_seconds_total{mode}` | `mode`: `busy`, `idle` | the host's cores and their CPU time; a busy share is `rate(busy) / (rate(busy) + rate(idle))` |
+| `lotsman_host_load1`, `…_load5`, `…_load15` | | load average |
+| `lotsman_host_memory_total_bytes`, `…_memory_available_bytes`, `…_swap_total_bytes`, `…_swap_free_bytes` | | memory and swap |
+| `lotsman_host_uptime_seconds` | | since boot |
+| `lotsman_host_network_receive_bytes_total`, `…_transmit_bytes_total`, `…_receive_errors_total`, `…_transmit_errors_total`, `…_receive_dropped_total`, `…_transmit_dropped_total` | `interface` | every interface but loopback, the tunnels' (`lm0`, `lm-up-*`) included |
+| `lotsman_host_conntrack_entries`, `…_conntrack_limit` | | the connection tracking table; absent without the kernel module |
+| `lotsman_host_disk_total_bytes`, `…_disk_free_bytes`, `lotsman_database_size_bytes` | | the filesystem of `state_dir`, and `lotsman.db` with its log |
+| `process_cpu_seconds_total`, `process_resident_memory_bytes`, `process_open_fds`, `process_start_time_seconds` | | the daemon, named as the standard process collector names them |
+| `go_goroutines`, `go_memstats_alloc_bytes`, `go_memstats_heap_inuse_bytes`, `go_memstats_sys_bytes`, `go_gc_cycles_total`, `go_gc_pause_seconds_total` | | the daemon's Go runtime |
+
+The host, process and Go series are the same readings as the panel's [Server page](#the-server-page).
 
 Byte counters come from the WireGuard devices and reset when a peer is re-added; use `rate()`.
 A Prometheus job:

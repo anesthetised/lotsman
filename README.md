@@ -43,7 +43,7 @@ Amnezia app ──AWG──▶ Lotsman ──AWG──▶ provider NL ──▶ 
 
   Clients use the Amnezia app whatever the upstream: 5.0.1.5 or later for the default `awg: 3`; set
   `awg: 2` for older apps and Android 7–8.
-- Optional Prometheus metrics: per-upstream health and per-client traffic.
+- Optional Prometheus metrics: per-upstream health, per-client traffic and connection state, incidents, and the host's and the daemon's own load.
 - A web panel (`lotsman web`, behind your reverse proxy): operators sign in with passkeys and manage
   upstreams, users, their rights and devices, with live rates, history and connections; users get
   a secret link to a page with their own configs, traffic, devices and, if allowed, their routes.

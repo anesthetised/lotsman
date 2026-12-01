@@ -63,6 +63,13 @@ func TestUploadDegradesAndRecovers(t *testing.T) {
 	if kinds := statusOf(h, "nl").Incidents; !slices.Equal(kinds, []store.IncidentKind{store.IncidentUpload}) {
 		t.Errorf("status incidents = %v", kinds)
 	}
+	kind := metrics.Label{Name: "kind", Value: string(store.IncidentUpload)}
+	if v, ok := metric(h.d.Metrics(), "lotsman_incidents_open", nl, kind); !ok || v != 1 {
+		t.Errorf("incidents_open{nl,upload} = %v, %v; want 1", v, ok)
+	}
+	if v, ok := metric(h.d.Metrics(), "lotsman_incidents_opened_total", nl, kind); !ok || v != 1 {
+		t.Errorf("incidents_opened_total{nl,upload} = %v, %v; want 1", v, ok)
+	}
 	if v, _ := metric(h.d.Metrics(), "lotsman_upstream_transfer_probes_total", nl, upload, metrics.Label{Name: "result", Value: "fail"}); v != 2 {
 		t.Errorf("transfer_probes_total{nl,upload,fail} = %v", v)
 	}

@@ -39,6 +39,7 @@ type Disk struct{ Total, Free, Database uint64 }
 type Process struct {
 	RSS        uint64
 	CPUPercent float64 // of one core
+	CPUSeconds float64 // CPU time since the process started
 	Goroutines int
 	OpenFiles  int
 }
@@ -52,13 +53,15 @@ type Snapshot struct {
 	Uptime     time.Duration
 	CPUs       int
 	CPUPercent float64 // the whole host, 0..100
-	Load       [3]float64
-	Memory     Memory
-	Interfaces []Interface // loopback left out, sorted by name
-	Uplink     string      // the interface of the default route
-	Conntrack  *Conntrack
-	Disk       *Disk
-	Process    Process
+	// CPU time of all cores since boot, in seconds, split as busy and idle.
+	CPUBusySeconds, CPUIdleSeconds float64
+	Load                           [3]float64
+	Memory                         Memory
+	Interfaces                     []Interface // loopback left out, sorted by name
+	Uplink                         string      // the interface of the default route
+	Conntrack                      *Conntrack
+	Disk                           *Disk
+	Process                        Process
 	// Rated is true when the percentages and rates were computed, that is,
 	// from the second sample on.
 	Rated bool

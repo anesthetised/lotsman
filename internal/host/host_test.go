@@ -103,6 +103,9 @@ func TestReadParsesProcfs(t *testing.T) {
 	if s.Process.RSS != 25*4096 || s.Process.Goroutines != 7 || s.Process.OpenFiles != 2 {
 		t.Fatalf("process = %+v", s.Process)
 	}
+	if s.CPUBusySeconds != 2 || s.CPUIdleSeconds != 8 || s.Process.CPUSeconds != 0.15 {
+		t.Fatalf("cpu seconds = %v busy, %v idle, process %v", s.CPUBusySeconds, s.CPUIdleSeconds, s.Process.CPUSeconds)
+	}
 	if s.CPUPercent != 0 || s.Interfaces[0].RxRate != 0 {
 		t.Fatal("the first reading has no rates")
 	}
