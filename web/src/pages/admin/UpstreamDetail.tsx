@@ -239,6 +239,7 @@ function HistoryCharts(props: { name: string; range: RangeKey }) {
       </div>
       <Show when={history().samples.length > 0} fallback={<p class="text-muted">{t.common.noData}</p>}>
         <div class="grid gap-4 lg:grid-cols-2">
+          <div class="lg:col-span-2">
           <LineChart
             data={traffic()}
             axis="date"
@@ -256,6 +257,7 @@ function HistoryCharts(props: { name: string; range: RangeKey }) {
               </span>
             }
           />
+          </div>
           <LineChart
             data={latency()}
             axis="date"
