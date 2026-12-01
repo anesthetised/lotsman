@@ -12,7 +12,7 @@ require (
 	github.com/google/go-cmp v0.7.0
 	github.com/google/nftables v0.3.0
 	github.com/google/uuid v1.6.0
-	github.com/gorilla/websocket v1.5.3
+	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/mdp/qrterminal/v3 v3.2.1
 	github.com/shadowsocks/go-shadowsocks2 v0.1.5
 	github.com/vishvananda/netlink v1.3.1
