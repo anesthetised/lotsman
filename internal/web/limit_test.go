@@ -14,7 +14,12 @@ func TestSignInLimiterSaturation(t *testing.T) {
 	a := netip.MustParseAddr("192.0.2.1")
 	b := netip.MustParseAddr("192.0.2.2")
 	c := netip.MustParseAddr("192.0.2.3")
-	if !l.allow(a, now) || !l.allow(a, now) || !l.allow(b, now) {
+	for range 2 {
+		if !l.allow(a, now) {
+			t.Fatal("initial burst refused")
+		}
+	}
+	if !l.allow(b, now) {
 		t.Fatal("initial bursts refused")
 	}
 	if l.allow(c, now) || l.allow(a, now) {
@@ -24,7 +29,10 @@ func TestSignInLimiterSaturation(t *testing.T) {
 	if !l.allow(c, now) {
 		t.Fatal("a refilled bucket did not make room for a new client")
 	}
-	if !l.allow(a, now) || l.allow(a, now) {
+	if !l.allow(a, now) {
+		t.Fatal("the exhausted client should have recovered one attempt")
+	}
+	if l.allow(a, now) {
 		t.Fatal("the exhausted client should have recovered exactly one attempt")
 	}
 }
