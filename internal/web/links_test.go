@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"github.com/anesthetised/lotsman/internal/control"
 	"github.com/anesthetised/lotsman/internal/control/controltest"
 	"github.com/anesthetised/lotsman/internal/policy"
+	"github.com/anesthetised/lotsman/internal/ratelimit"
 )
 
 // fakeResolver knows the links the test gives it and counts questions.
@@ -176,6 +178,42 @@ func TestLinksFailureLimit(t *testing.T) {
 	}
 	if _, err := links.User(linkRequest("[2001:db8:1:3::1]:1", "Bearer "+otherToken)); connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Errorf("the next /64: %v", err)
+	}
+}
+
+func TestLinksLimitAtCapacity(t *testing.T) {
+	res := &fakeResolver{links: map[string]string{aliceToken: "alice"}}
+	links, clk := testLinks(res)
+	links.failures = ratelimit.NewWithCapacity[netip.Prefix](linkFailEvery, linkFailBurst, 2)
+	a := linkRequest("192.0.2.1:1", "Bearer "+otherToken)
+	b := linkRequest("192.0.2.2:1", "Bearer "+otherToken)
+	c := linkRequest("192.0.2.3:1", "Bearer "+aliceToken)
+	for range linkFailBurst {
+		if _, err := links.User(a); connect.CodeOf(err) != connect.CodeUnauthenticated {
+			t.Fatalf("initial failure: %v", err)
+		}
+	}
+	if _, err := links.User(b); connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Fatalf("second client: %v", err)
+	}
+	asked := res.asked()
+	for _, req := range []*http.Request{c, a} {
+		if _, err := links.User(req); connect.CodeOf(err) != connect.CodeResourceExhausted {
+			t.Fatalf("at capacity: %v", err)
+		}
+	}
+	if n := res.asked(); n != asked {
+		t.Fatalf("at capacity the resolver received %d extra calls", n-asked)
+	}
+	clk.add(linkFailEvery)
+	if account, err := links.User(c); err != nil || account != "alice" {
+		t.Fatalf("new client after refill: %q, %v", account, err)
+	}
+	if _, err := links.User(a); connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Fatalf("existing client's refilled token refused: %v", err)
+	}
+	if _, err := links.User(a); connect.CodeOf(err) != connect.CodeResourceExhausted {
+		t.Fatalf("existing client recovered an extra token: %v", err)
 	}
 }
 

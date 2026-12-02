@@ -662,6 +662,7 @@ handlers under `/auth/`, not `lotsman.v1`, and the daemon never sees an operator
 - Rate limit: a token bucket per client address (`ClientAddr`, so `trusted_proxies` applies; an
   IPv6 /64 is one client): 10 ceremony begins, sign-in and enrollment alike, then one per 30 s.
   Only begins count, since a finish needs a begun ceremony. At most 10,000 clients are remembered.
+  At capacity a new client waits for a tracked bucket to refill.
 - Endpoints, all `POST` with a JSON body: `session` (whether signed in, and as which passkey; signed
   out is a `200`, so a page that asks logs no error), `login/begin|finish`, `enroll/begin|finish`,
   `logout`, and, for a signed-in operator, `passkeys`, `passkeys/revoke` and `enrollments` (issue a
@@ -727,7 +728,8 @@ reaches neither the reverse proxy's access log nor the panel with the page reque
   drops the entry. A user call that is
   still running, a Watch stream, re-checks its link every 30 s and is cancelled once it no longer
   resolves, so revoking also ends open streams within a minute. Failed resolutions count per
-  client address (an IPv6 `/64`): 10 at once, then one every 6 s; past that the panel refuses
+  client address (an IPv6 `/64`): 10 at once, then one every 6 s. The limiter tracks at most 1024
+  addresses and defers new uncached clients at capacity until a bucket refills. Past the limit the panel refuses
   (`resource_exhausted`) without asking the daemon. With 256-bit tokens this protects the daemon from
   load, not the tokens from guessing. A malformed token never reaches the daemon; a daemon that does
   not answer is `unavailable` and counts as no failure.

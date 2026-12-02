@@ -457,20 +457,6 @@ func TestLimiter(t *testing.T) {
 	if l.allow(addr("2001:db8::1"), now.Add(59*time.Second)) || !l.allow(addr("2001:db8::1"), now.Add(time.Minute)) {
 		t.Error("refill")
 	}
-
-	// The memory is bounded: full buckets go first, then everything.
-	l = newLimiter(1, time.Minute)
-	l.max = 2
-	l.allow(addr("192.0.2.1"), now)
-	l.allow(addr("192.0.2.2"), now.Add(time.Minute))
-	l.allow(addr("192.0.2.3"), now.Add(time.Minute)) // 192.0.2.1 is full again
-	if _, ok := l.clients[clientPrefix(addr("192.0.2.1"))]; ok || len(l.clients) != 2 {
-		t.Errorf("clients after pruning: %v", l.clients)
-	}
-	l.allow(addr("192.0.2.4"), now.Add(time.Minute))
-	if len(l.clients) != 1 {
-		t.Errorf("clients after a flood: %v", l.clients)
-	}
 }
 
 func TestCeremoniesBounded(t *testing.T) {

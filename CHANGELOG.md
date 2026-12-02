@@ -311,6 +311,8 @@ All notable changes to Lotsman are documented here. The format follows
   load; a 200 MiB limit about halves the peak for at most a 20% loss in the slowest case (#106).
 
 ### Fixed
+- Sign-in and self-service rate limiters preserve existing budgets at capacity and wait for a
+  bucket to refill before admitting a new client or account (#193).
 - Operator live streams stop within 35 seconds of sign-out, passkey revocation or session expiry.
   Watching alone does not reset the idle timeout (#187).
 - Outline quota updates reserve the SQLite writer before reading, so concurrent commits do not
