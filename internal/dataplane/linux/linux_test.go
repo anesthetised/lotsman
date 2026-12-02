@@ -155,7 +155,7 @@ func TestDataplane(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]int{"forward": 5, "input": 3, "postrouting": 1, "restore_mark": 1, "stamp_mark": 1}
+	want := map[string]int{"forward": 5, "input": 5, "postrouting": 1, "restore_mark": 1, "stamp_mark": 1}
 	for _, ch := range chains {
 		if ch.Table.Name != nftTable {
 			continue

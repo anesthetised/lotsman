@@ -16,7 +16,8 @@ type Dataplane interface {
 	// Setup assigns addresses and MTU, creates a routing table per upstream and
 	// installs the firewall rules (NAT, MSS clamp, fail-closed drop). Clients
 	// may reach the host itself only for ping to the gateway and, when metrics
-	// is valid, the TCP endpoint at that address. It is idempotent so a
+	// is valid, the TCP endpoint at that address. Upstream interfaces allow
+	// replies to host-initiated flows and related control errors. Setup is idempotent so a
 	// restart can reconcile leftovers from a previous run.
 	Setup(down Interface, ups []Interface, mtu int, metrics netip.AddrPort) error
 	// SetUpstreams makes the set of upstreams equal to ups without touching
@@ -52,9 +53,9 @@ type Dataplane interface {
 	// Watch retries on its own. The channel is closed once ctx is done and
 	// everything Watch started has stopped.
 	Watch(ctx context.Context) <-chan error
-	// Teardown disables downstream ingress before removing resources created
-	// by Setup and Route, including after a failed Setup. If disabling ingress
-	// fails, it preserves routing/firewall protection and returns an error.
+	// Teardown disables downstream and upstream ingress before removing firewall
+	// protection, including after a failed Setup. If disabling ingress fails, the
+	// firewall stays in place and the caller must retry the error.
 	// It is safe to retry, including after the downstream device is closed.
 	Teardown() error
 }

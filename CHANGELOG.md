@@ -311,6 +311,8 @@ All notable changes to Lotsman are documented here. The format follows
   load; a 200 MiB limit about halves the peak for at most a 20% loss in the slowest case (#106).
 
 ### Fixed
+- AWG and proxy upstreams accept host-local replies to gateway-initiated traffic and drop
+  unsolicited inbound connections (#190).
 - Sign-in and self-service rate limiters preserve existing budgets at capacity and wait for a
   bucket to refill before admitting a new client or account (#193).
 - Operator live streams stop within 35 seconds of sign-out, passkey revocation or session expiry.

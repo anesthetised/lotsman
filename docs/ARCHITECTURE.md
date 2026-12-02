@@ -136,11 +136,10 @@ pinned: every new flow leaving through an upstream gets a conntrack mark equal t
 routing table (`stamp_mark` chain, `ct mark set oifname map @pinmark`); later packets carry the mark
 into routing (`restore_mark` chain, `meta mark set ct mark`); and when a peer moves off an upstream
 that is still alive, a per-peer rule `from <peer> fwmark <table> lookup <table>` (priority 3000,
-ahead of the plain `from <peer>` rule) keeps those flows on it. The pin rules are per peer, so
-`Unroute` revokes the peer in the nftables `authorized_peers` set before removing its rules,
-so even stale pins or main-table connected routes cannot authorize it; when an upstream goes
-down its pins are deleted and the flows follow the peer's current route. Only flows through a dead
-upstream are lost, and those were dead anyway.
+ahead of the plain `from <peer>` rule) keeps those flows on it. Forwarding and replies require
+the peer and upstream interface to be authorized together. `Unroute` removes those pairs before
+deleting the peer's rules, so stale pins and main-table routes cannot grant access. Losing an
+upstream removes its pins. Narrowing a peer's exit permissions clears its pins before re-routing.
 
 ### Throughput health (#87)
 

@@ -1446,6 +1446,11 @@ it: a drop in any nftables chain is final. Lotsman's accepts do not override oth
 so on a host with ufw or firewalld the metrics port must still be opened for input on `lm0`.
 Clients that need DNS should use a resolver on the internet, not one on the gateway.
 
+**Upstreams and the host itself.** AWG and proxy interfaces accept host-local replies to traffic
+the gateway initiated, including related ICMP errors. Lotsman drops unsolicited upstream input.
+The client ping and metrics exceptions apply only to downstream ingress. Other host firewalls
+can further restrict accepted traffic.
+
 **`another lotsman serve is running in this network namespace`** (or `is using state_dir`). Only
 one daemon may run per network namespace, since all of them would share `lm0`, the routing rules
 and `table inet lotsman`, and only one per state directory. A second `serve` checks both before it
