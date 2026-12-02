@@ -654,7 +654,7 @@ token to the panel in a header, which proxies do not log by default. A link cut 
 ## Watching it
 
 ```bash
-lotsman upstream status
+sudo lotsman upstream status
 lotsman incidents       # see Incidents
 journalctl -u lotsman -f
 ip rule show            # one "from <client>/32 lookup 100x" per routed client
@@ -664,7 +664,8 @@ nft list table inet lotsman
 Health transitions and every routing decision are logged. `status.json` in the state directory is
 what `upstream status` and the live columns of `user list` read; the daemon writes it right after
 its first reconcile and then after every health round, so a reload that changes `health.interval`
-changes the refresh rate at once.
+changes the refresh rate at once. The snapshot is owner-only (`0600`), so run commands that
+read live status as the daemon owner or a privileged operator.
 
 The daemon logs at `info` by default. For more detail, pass `-log-level debug` before `serve` or set
 `LOTSMAN_LOG_LEVEL=debug` (`debug`, `info`, `warn`, `error`; the flag wins). `debug` also shows the
