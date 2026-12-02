@@ -55,6 +55,11 @@ func (s *Store) SaveOutlineUsage(readings map[string]OutlineUsage) error {
 		return err
 	}
 	defer tx.Rollback()
+	// Reserve the SQLite writer before reading the keys. A deferred WAL
+	// transaction cannot upgrade a stale read snapshot, even with busy_timeout.
+	if _, err := tx.Exec(`DELETE FROM outline_usage WHERE 0`); err != nil {
+		return err
+	}
 	rows, err := tx.Query(`SELECT upstream, key_hash FROM outline_usage`)
 	if err != nil {
 		return err

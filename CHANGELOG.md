@@ -311,6 +311,8 @@ All notable changes to Lotsman are documented here. The format follows
   load; a 200 MiB limit about halves the peak for at most a 20% loss in the slowest case (#106).
 
 ### Fixed
+- Outline quota updates reserve the SQLite writer before reading, so concurrent commits do not
+  invalidate the transaction's read snapshot (#195).
 - Retrying a route change after old-rule deletion fails removes the stale rule and preserves
   valid flow pins (#189).
 - Self-service authorization follows the account's lifetime. Reusing a name never grants the
