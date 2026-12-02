@@ -209,37 +209,60 @@ func TestFetchKey(t *testing.T) {
 	}
 }
 
+type redirectTransport func(*http.Request) (*http.Response, error)
+
+func (f redirectTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
 func TestFetchKeyRedirects(t *testing.T) {
-	var plainHits atomic.Int32
-	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		plainHits.Add(1)
-		fmt.Fprint(w, ssKey("192.0.2.9:8388"))
-	}))
-	t.Cleanup(plain.Close)
-	var srv *httptest.Server
-	srv, client := keyServer(t, func(w http.ResponseWriter, r *http.Request) {
+	client := NewFetchClient(nil)
+	var loopRequests int
+	client.Transport = redirectTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Scheme != "https" {
+			t.Error("the plain-HTTP target was requested")
+		}
+		if r.Response != nil && len(r.Header.Values("Referer")) != 0 {
+			t.Error("redirected request carries a Referer header")
+		}
+		resp := &http.Response{StatusCode: http.StatusFound, Header: make(http.Header), Body: http.NoBody}
 		switch r.URL.Path {
 		case dynSecretPath + "/to-https":
-			http.Redirect(w, r, srv.URL+dynSecretPath+"/key", http.StatusFound)
+			resp.Header.Set("Location", dynSecretPath+"/next-hop")
+		case dynSecretPath + "/next-hop":
+			resp.Header.Set("Location", "https://next.example.org"+dynSecretPath+"/key")
 		case dynSecretPath + "/to-http":
-			http.Redirect(w, r, plain.URL+dynSecretPath, http.StatusMovedPermanently)
+			resp.Header.Set("Location", "http://next.example.org"+dynSecretPath+"/key")
 		case dynSecretPath + "/loop":
-			http.Redirect(w, r, srv.URL+dynSecretPath+"/loop", http.StatusTemporaryRedirect)
+			loopRequests++
+			resp.Header.Set("Location", dynSecretPath+"/loop")
+		case dynSecretPath + "/key":
+			resp.StatusCode = http.StatusOK
+			resp.Body = io.NopCloser(strings.NewReader(ssKey("192.0.2.1:8388")))
 		default:
-			fmt.Fprint(w, ssKey("192.0.2.1:8388"))
+			t.Fatal("unexpected request path")
 		}
+		return resp, nil
 	})
-
-	if k, _, err := fetch(t, client, location(t, srv, dynSecretPath+"/to-https"), 5*time.Second); err != nil || k.Server() != "192.0.2.1:8388" {
-		t.Errorf("redirect to https: %v, %v", k, err)
+	start := func(path string) *Location {
+		t.Helper()
+		loc, err := ParseLocation("ssconf://keys.example.org" + dynSecretPath + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return loc
 	}
-	if _, _, err := fetch(t, client, location(t, srv, dynSecretPath+"/to-http"), 5*time.Second); err == nil || !strings.Contains(err.Error(), "non-https") {
+
+	if k, _, err := fetch(t, client, start("/to-https"), 5*time.Second); err != nil || k.Server() != "192.0.2.1:8388" {
+		t.Errorf("multiple HTTPS redirects: %v, %v", k, err)
+	}
+	if _, _, err := fetch(t, client, start("/to-http"), 5*time.Second); err == nil || !strings.Contains(err.Error(), "non-https") {
 		t.Errorf("redirect to http: %v", err)
 	}
-	if plainHits.Load() != 0 {
-		t.Error("the plain-HTTP target was requested")
-	}
-	if _, _, err := fetch(t, client, location(t, srv, dynSecretPath+"/loop"), 5*time.Second); err == nil || !strings.Contains(err.Error(), "10 redirects") {
+	if _, _, err := fetch(t, client, start("/loop"), 5*time.Second); err == nil || !strings.Contains(err.Error(), "10 redirects") {
 		t.Errorf("redirect loop: %v", err)
+	}
+	if loopRequests != 10 {
+		t.Errorf("redirect loop made %d requests, want 10", loopRequests)
 	}
 }

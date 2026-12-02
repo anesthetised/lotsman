@@ -82,6 +82,8 @@ func NewFetchClient(roots *x509.CertPool) *http.Client {
 			if req.URL.Scheme != "https" {
 				return errors.New("redirect to a non-https URL refused")
 			}
+			// The previous URL is a credential and must not be sent as a referrer.
+			req.Header.Del("Referer")
 			return nil
 		},
 	}
