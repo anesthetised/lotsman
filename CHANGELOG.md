@@ -311,6 +311,8 @@ All notable changes to Lotsman are documented here. The format follows
   load; a 200 MiB limit about halves the peak for at most a 20% loss in the slowest case (#106).
 
 ### Fixed
+- Retrying a route change after old-rule deletion fails removes the stale rule and preserves
+  valid flow pins (#189).
 - Self-service authorization follows the account's lifetime. Reusing a name never grants the
   replacement account access through a cached link from a previous account (#185).
 - The daemon publishes `status.json` atomically with owner-only permissions and removes any

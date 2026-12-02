@@ -4,7 +4,9 @@ package linux
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"os/exec"
@@ -370,6 +372,75 @@ func TestDataplane(t *testing.T) {
 	if err := d.Teardown(); err != nil {
 		t.Errorf("second teardown: %v", err)
 	}
+}
+
+func TestRouteRetriesOldRuleDeletion(t *testing.T) {
+	down := dataplane.Interface{Name: "lm0", Addr: netip.MustParsePrefix("10.77.0.1/16")}
+	ups := []dataplane.Interface{
+		{Name: "lm-up-a", Addr: netip.MustParsePrefix("10.8.0.2/32")},
+		{Name: "lm-up-b", Addr: netip.MustParsePrefix("10.9.0.2/32")},
+	}
+	dummy(t, down.Name)
+	for _, up := range ups {
+		dummy(t, up.Name)
+	}
+	d := New()
+	t.Cleanup(func() { d.Teardown() })
+	if err := d.Setup(down, ups, 1380, netip.AddrPort{}); err != nil {
+		t.Fatal(err)
+	}
+	peer := netip.MustParseAddr("10.77.0.5")
+	old, next := ups[0].Name, ups[1].Name
+	oldTable, nextTable := d.tables[old], d.tables[next]
+	foreignTable := tableLimit + 1
+	foreignRule(t, peerRulePriority, peer.String(), foreignTable)
+	if err := d.SetAlive(old, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Route(peer, old); err != nil {
+		t.Fatal(err)
+	}
+	checkRules := func(ordinary map[int]int) {
+		t.Helper()
+		got := make(map[int]int)
+		for _, r := range rulesAt(t, peerRulePriority) {
+			if r.Src != nil && r.Src.IP.Equal(peer.AsSlice()) {
+				got[r.Table]++
+			}
+		}
+		if !maps.Equal(got, ordinary) {
+			t.Errorf("ordinary rules per table = %v, want %v", got, ordinary)
+		}
+		var pins []netlink.Rule
+		for _, r := range rulesAt(t, pinRulePriority) {
+			if r.Src != nil && r.Src.IP.Equal(peer.AsSlice()) {
+				pins = append(pins, r)
+			}
+		}
+		if len(pins) != 1 || pins[0].Table != oldTable || pins[0].Mark != uint32(oldTable) ||
+			pins[0].Mask == nil || *pins[0].Mask != 0xffffffff {
+			t.Errorf("pin rules = %v, want one marked pin to table %d", pins, oldTable)
+		}
+	}
+
+	fault := errors.New("injected old rule deletion failure")
+	err := d.route(peer, next, func(r *netlink.Rule) error {
+		if r.Table == oldTable && r.Priority == peerRulePriority {
+			return fault
+		}
+		return netlink.RuleDel(r)
+	})
+	if !errors.Is(err, fault) {
+		t.Fatalf("route returned %v, want %v", err, fault)
+	}
+	checkRules(map[int]int{oldTable: 1, nextTable: 1, foreignTable: 1})
+	checkPeerExits(t, peer, old)
+
+	if err := d.Route(peer, next); err != nil {
+		t.Fatal(err)
+	}
+	checkRules(map[int]int{nextTable: 1, foreignTable: 1})
+	checkPeerExits(t, peer, old, next)
 }
 
 // foreignRule installs a rule that belongs to someone else and removes it when the test ends.

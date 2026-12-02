@@ -456,6 +456,10 @@ func flushTable(table int) error {
 }
 
 func (d *Dataplane) Route(peer netip.Addr, upstream string) error {
+	return d.route(peer, upstream, netlink.RuleDel)
+}
+
+func (d *Dataplane) route(peer netip.Addr, upstream string, deleteRule func(*netlink.Rule) error) error {
 	table, ok := d.tables[upstream]
 	if !ok {
 		return fmt.Errorf("unknown upstream %q", upstream)
@@ -475,7 +479,7 @@ func (d *Dataplane) Route(peer netip.Addr, upstream string) error {
 			old = append(old, r)
 		case r.Priority == pinRulePriority && r.Table == table:
 			// Flows pinned to the upstream we are moving back to no longer need a pin.
-			if err := netlink.RuleDel(&r); err != nil {
+			if err := deleteRule(&r); err != nil {
 				return fmt.Errorf("remove pin for %s: %w", peer, err)
 			}
 		case r.Priority == pinRulePriority:
@@ -498,7 +502,7 @@ func (d *Dataplane) Route(peer netip.Addr, upstream string) error {
 		}
 	}
 	for _, r := range old {
-		if err := netlink.RuleDel(&r); err != nil {
+		if err := deleteRule(&r); err != nil {
 			return fmt.Errorf("remove old rule for %s: %w", peer, err)
 		}
 	}
