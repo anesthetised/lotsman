@@ -38,8 +38,9 @@ import (
 // it in panel processes it starts with LOTSMAN_TEST_OPERATOR=1.
 type everyoneOperator struct{}
 
-func (everyoneOperator) Operator(*http.Request) error       { return nil }
-func (everyoneOperator) User(*http.Request) (string, error) { return "", nil }
+func (everyoneOperator) Operator(*http.Request) error        { return nil }
+func (everyoneOperator) RecheckOperator(*http.Request) error { return nil }
+func (everyoneOperator) User(*http.Request) (string, error)  { return "", nil }
 
 // panelSource is a daemon with one upstream and a minute of history for
 // any name. The test never calls the connection service. Its users are nil
@@ -57,7 +58,7 @@ func (panelSource) Ready() <-chan struct{} {
 }
 func (panelSource) ClientMTU() int                                        { return 1280 }
 func (panelSource) ApplyOutlineUsage(map[string]store.OutlineUsage) error { return nil }
-func (panelSource) Subnet() netip.Prefix                                  { return netip.Prefix{} }
+func (panelSource) Subnet() netip.Prefix                                  { return controltest.Subnet }
 func (panelSource) PeerRoutes() map[netip.Addr]daemon.PeerRoute           { return nil }
 func (p panelSource) Status() daemon.Status {
 	st := daemon.Status{Upstreams: []daemon.UpstreamStatus{{Name: "nl", Kind: "awg", Geo: "NL"}}}

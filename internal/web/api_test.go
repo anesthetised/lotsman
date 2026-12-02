@@ -30,6 +30,7 @@ func (a fakeAuth) Operator(*http.Request) error {
 	return nil
 }
 
+func (a fakeAuth) RecheckOperator(r *http.Request) error { return a.Operator(r) }
 func (a fakeAuth) User(*http.Request) (string, error) {
 	if a.user == "" {
 		return "", errors.New("no user link")

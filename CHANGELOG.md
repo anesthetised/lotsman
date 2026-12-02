@@ -311,6 +311,8 @@ All notable changes to Lotsman are documented here. The format follows
   load; a 200 MiB limit about halves the peak for at most a 20% loss in the slowest case (#106).
 
 ### Fixed
+- Operator live streams stop within 35 seconds of sign-out, passkey revocation or session expiry.
+  Watching alone does not reset the idle timeout (#187).
 - Outline quota updates reserve the SQLite writer before reading, so concurrent commits do not
   invalidate the transaction's read snapshot (#195).
 - Retrying a route change after old-rule deletion fails removes the stale rule and preserves

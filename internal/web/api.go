@@ -54,8 +54,7 @@ type api struct {
 	proxy  *httputil.ReverseProxy
 	errors *connecthttp.ErrorWriter
 	log    *slog.Logger
-	// recheck is how often a user's call that is still running, such as a
-	// Watch stream, checks that its link still resolves.
+	// recheck is how often open user calls and operator streams revalidate.
 	recheck time.Duration
 }
 
@@ -106,6 +105,13 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx := r.Context()
+	if scope == Operator && operatorWatch(procedure) {
+		var stop context.CancelFunc
+		ctx, stop = a.whileAuthorized(r, "operator stream ended: session no longer valid", a.auth.RecheckOperator)
+		defer stop()
+	}
+
 	// Read the whole body under a deadline: requests are small, and the
 	// limit then fails the call itself, not the copy to the daemon.
 	rc := http.NewResponseController(w)
@@ -121,10 +127,15 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := r.Context()
 	if account != "" {
 		var stop context.CancelFunc
-		ctx, stop = a.whileUser(r, account)
+		ctx, stop = a.whileAuthorized(r, "user call ended: link no longer valid", func(r *http.Request) error {
+			again, err := a.auth.User(r)
+			if err == nil && again != account {
+				return errors.New("link account changed")
+			}
+			return err
+		})
 		defer stop()
 	}
 	out := r.Clone(ctx)
@@ -137,9 +148,9 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.proxy.ServeHTTP(w, out)
 }
 
-// whileUser is r's context, cancelled once r's link no longer resolves to
-// that account, so a revoked link also ends the streams it opened.
-func (a *api) whileUser(r *http.Request, account string) (context.Context, context.CancelFunc) {
+// whileAuthorized cancels the daemon request if the original credentials
+// expire or are revoked while the call is open.
+func (a *api) whileAuthorized(r *http.Request, message string, check func(*http.Request) error) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(r.Context())
 	go func() {
 		tick := time.NewTicker(a.recheck)
@@ -150,8 +161,8 @@ func (a *api) whileUser(r *http.Request, account string) (context.Context, conte
 				return
 			case <-tick.C:
 			}
-			if again, err := a.auth.User(r); err != nil || again != account {
-				a.log.Debug("user call ended: link no longer valid", "client", ClientAddr(r), "error", err)
+			if err := check(r.WithContext(ctx)); err != nil {
+				a.log.Debug(message, "client", ClientAddr(r), "error", err)
 				cancel()
 				return
 			}

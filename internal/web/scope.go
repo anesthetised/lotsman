@@ -74,11 +74,22 @@ var Scopes = map[string]Scope{
 	lotsmanv1connect.UserSelfServicePeerHistoryProcedure:     User,
 }
 
+// operatorWatch identifies the long-running operator telemetry calls.
+func operatorWatch(procedure string) bool {
+	switch procedure {
+	case lotsmanv1connect.StatusServiceWatchProcedure, lotsmanv1connect.HostServiceWatchProcedure, lotsmanv1connect.ConnectionServiceWatchProcedure:
+		return true
+	}
+	return false
+}
+
 // Authenticator tells who sent a request: OperatorAuth with WithLinks in
 // production.
 type Authenticator interface {
 	// Operator returns nil when r comes from a signed-in operator.
 	Operator(r *http.Request) error
+	// RecheckOperator verifies the same session without refreshing its idle time.
+	RecheckOperator(r *http.Request) error
 	// User returns the immutable generation of the account whose link r carries.
 	User(r *http.Request) (string, error)
 }

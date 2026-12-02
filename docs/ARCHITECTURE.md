@@ -656,9 +656,9 @@ handlers under `/auth/`, not `lotsman.v1`, and the daemon never sees an operator
   Path=/`, Max-Age 12 h); `sessions` keeps its SHA-256, the passkey, and when it was created and
   last used. It ends after 1 h idle or 12 h in all, on logout, and with its passkey (`ON DELETE
   CASCADE`). A request refreshes the last use at most once a minute. `Authenticator.Operator`
-  looks the session up on every operator RPC; an open `Watch` is not cut when the session ends
-  later. Signing in ends the browser's previous session; expired rows are deleted on lookup and at
-  each sign-in.
+  looks the session up on every operator RPC. Operator `Watch` streams revalidate every 30 s, with
+  a 5 s lookup deadline, without refreshing last use. Signing in ends the browser's previous
+  session; expired rows are deleted on ordinary lookup and at sign-in.
 - Rate limit: a token bucket per client address (`ClientAddr`, so `trusted_proxies` applies; an
   IPv6 /64 is one client): 10 ceremony begins, sign-in and enrollment alike, then one per 30 s.
   Only begins count, since a finish needs a begun ceremony. At most 10,000 clients are remembered.

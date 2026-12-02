@@ -849,8 +849,8 @@ it from the device or password manager; remove it there too.
 
 Sessions are a `__Host-lotsman-session` cookie (`HttpOnly`, `Secure`, `SameSite=Strict`). A session
 ends after an hour without a request, after 12 hours in any case, on **Sign out**, and when its
-passkey is revoked. An open live view is not cut when its session ends; the next call is refused
-and the page goes to the sign-in page. Sign-in and enrollment attempts are limited per client
+passkey is revoked. Open operator streams end within 35 seconds of sign-out, revocation or expiry.
+Watching alone does not reset the idle timeout. Sign-in and enrollment attempts are limited per client
 address (from `trusted_proxies`, see above; an IPv6 /64 counts as one): ten at once, then one per
 30 seconds; past that the panel answers `429`.
 

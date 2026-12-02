@@ -37,6 +37,7 @@ func newTestAuth(t *testing.T, cfg *Config) *OperatorAuth {
 
 // authPanel is the whole panel with production's sign-in on a fake clock.
 type authPanel struct {
+	auth   *OperatorAuth
 	t      *testing.T
 	h      http.Handler
 	db     *sql.DB
@@ -50,7 +51,7 @@ func newAuthPanel(t *testing.T) *authPanel {
 	t.Helper()
 	cfg := testConfig(t, "")
 	a := newTestAuth(t, cfg)
-	p := &authPanel{t: t, db: a.db, daemon: &fakeDaemon{}, now: time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC), client: "192.0.2.1:1234"}
+	p := &authPanel{t: t, auth: a, db: a.db, daemon: &fakeDaemon{}, now: time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC), client: "192.0.2.1:1234"}
 	a.now = func() time.Time { return p.now }
 	p.h = New(Deps{Config: cfg, Auth: a, SignIn: a, Daemon: p.daemon, UI: fstest.MapFS{}, Log: discardLog()})
 	return p

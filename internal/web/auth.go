@@ -124,7 +124,17 @@ func (a *OperatorAuth) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // Operator is nil when r carries a live operator session.
 func (a *OperatorAuth) Operator(r *http.Request) error {
-	_, err := a.session(r)
+	_, err := a.session(r, true)
+	return err
+}
+
+// RecheckOperator checks an open stream without recording operator activity.
+// The 30-second recheck interval plus this lookup deadline bounds revocation
+// and expiry detection to 35 seconds.
+func (a *OperatorAuth) RecheckOperator(r *http.Request) error {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	_, err := a.session(r.WithContext(ctx), false)
 	return err
 }
 
@@ -156,9 +166,9 @@ type operatorSession struct {
 	name    string
 }
 
-// session is r's live session. A request refreshes its last use, at most
-// once per seenEvery; an expired one is deleted.
-func (a *OperatorAuth) session(r *http.Request) (operatorSession, error) {
+// session returns r's live session. Only an incoming request refreshes its
+// last use (at most once per seenEvery) or removes its expired row.
+func (a *OperatorAuth) session(r *http.Request, refresh bool) (operatorSession, error) {
 	c, err := r.Cookie(sessionCookie)
 	if err != nil {
 		return operatorSession{}, errNoSession
@@ -177,10 +187,12 @@ func (a *OperatorAuth) session(r *http.Request) (operatorSession, error) {
 	}
 	now := a.now().Unix()
 	if now-created >= seconds(sessionMax) || now-seen >= seconds(sessionIdle) {
-		a.db.ExecContext(r.Context(), `DELETE FROM sessions WHERE id_hash = ?`, s.idHash)
+		if refresh {
+			a.db.ExecContext(r.Context(), `DELETE FROM sessions WHERE id_hash = ?`, s.idHash)
+		}
 		return s, errSessionExpired
 	}
-	if now-seen >= seconds(seenEvery) {
+	if refresh && now-seen >= seconds(seenEvery) {
 		a.db.ExecContext(r.Context(), `UPDATE sessions SET seen_at = ? WHERE id_hash = ?`, now, s.idHash)
 	}
 	return s, nil
@@ -226,7 +238,7 @@ func (a *OperatorAuth) operatorOnly(h func(http.ResponseWriter, *http.Request, o
 		if !ok {
 			return
 		}
-		s, err := a.session(r)
+		s, err := a.session(r, true)
 		if err != nil {
 			fail(w, http.StatusUnauthorized, err.Error())
 			return
@@ -242,7 +254,7 @@ func (a *OperatorAuth) whoami(w http.ResponseWriter, r *http.Request) {
 	if _, ok := readBody(w, r); !ok {
 		return
 	}
-	s, err := a.session(r)
+	s, err := a.session(r, true)
 	if err != nil {
 		writeJSON(w, map[string]any{"signedIn": false})
 		return
