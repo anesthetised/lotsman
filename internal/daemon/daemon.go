@@ -99,6 +99,7 @@ type Daemon struct {
 	down           *tunnel.Device
 	ups            []*Upstream
 	assignments    map[netip.Addr]string      // peer address → upstream name
+	exitRights     map[netip.Addr][]string    // rights under which this peer could have acquired routes or pins
 	unroutePending map[netip.Addr]bool        // cleanup must finish before routing this address again
 	devicePeers    map[awgconf.Key]store.Peer // added peers, retained until device and route cleanup succeed
 	aliveFailed    map[string]string          // upstream → last SetAlive error; the kernel is stale until it succeeds
@@ -144,6 +145,7 @@ func New(d Deps) *Daemon {
 		interfaceCounters: d.Counters, hostReader: d.Host,
 
 		assignments:     map[netip.Addr]string{},
+		exitRights:      map[netip.Addr][]string{},
 		unroutePending:  map[netip.Addr]bool{},
 		devicePeers:     map[awgconf.Key]store.Peer{},
 		aliveFailed:     map[string]string{},
@@ -1283,24 +1285,34 @@ func (d *Daemon) reconcile() error {
 	return errors.Join(errs...)
 }
 
+// exitsWithdrawn reports whether the new rights exclude a previously allowed
+// exit. An empty list grants every exit; list order has no policy meaning.
+func exitsWithdrawn(previous, exits []string) bool {
+	if len(exits) == 0 {
+		return false
+	}
+	return len(previous) == 0 || slices.ContainsFunc(previous, func(name string) bool {
+		return !policy.Allows(exits, name)
+	})
+}
+
 // route moves p to the upstream its route selects among the exits its user
 // may use, or blocks it when there is none.
 func (d *Daemon) route(p store.Peer, exits []string) error {
-	if d.unroutePending[p.IP] {
-		if err := d.unroute(p.IP); err != nil {
-			return err
-		}
-	}
+	// A healthy exit can still carry pinned flows after the assignment moved.
+	// Revoke before selecting a replacement so a failed route cannot expose
+	// either the previous assignment or its pins.
 	current := d.assignments[p.IP]
-	if current != "" && d.subscriptionBlockByName(current, time.Now()) != RoutingAllowed {
-		// Revoke access before trying the replacement, so a failed Route
-		// cannot leave new flows using the excluded upstream.
+	previous, routed := d.exitRights[p.IP]
+	withdrawn := routed && exitsWithdrawn(previous, exits)
+	expired := current != "" && d.subscriptionBlockByName(current, time.Now()) != RoutingAllowed
+	if d.unroutePending[p.IP] || withdrawn || expired {
 		if err := d.unroute(p.IP); err != nil {
 			return err
 		}
-		current = ""
 	}
 	want, ok := policy.Select(p.Route.Tiers(), policy.Exits(d.candidates(), exits), current)
+	current = d.assignments[p.IP]
 	switch {
 	case !ok && current != "":
 		if err := d.unroute(p.IP); err != nil {
@@ -1313,6 +1325,9 @@ func (d *Daemon) route(p store.Peer, exits []string) error {
 	case want == current:
 		return nil
 	}
+	// Route may install a rule before a later step fails. Track the rights
+	// even for that partial state.
+	d.exitRights[p.IP] = exits
 	if err := d.dp.Route(p.IP, d.interfaceOf(want)); err != nil {
 		return err
 	}
@@ -1330,6 +1345,7 @@ func (d *Daemon) unroute(ip netip.Addr) error {
 		return err
 	}
 	delete(d.unroutePending, ip)
+	delete(d.exitRights, ip)
 	delete(d.assignments, ip)
 	return nil
 }

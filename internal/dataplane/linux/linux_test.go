@@ -77,6 +77,31 @@ func foreignRules(t *testing.T) int {
 	return n
 }
 
+// These are the per-peer forwarding permissions the kernel actually installed.
+// Both directions of a forwarded flow must match the peer and its exit.
+func checkPeerExits(t *testing.T, peer netip.Addr, exits ...string) {
+	t.Helper()
+	c := &nftables.Conn{}
+	set, err := c.GetSetByName(&nftables.Table{Family: nftables.TableFamilyINet, Name: nftTable}, peerSetName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	elems, err := c.GetSetElements(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range elems {
+		if bytes.HasPrefix(e.Key, peer.AsSlice()) {
+			got = append(got, string(bytes.TrimRight(e.Key[4:], "\x00")))
+		}
+	}
+	sort.Strings(got)
+	if !reflect.DeepEqual(got, exits) {
+		t.Errorf("forwarding permissions for %s = %q, want %q", peer, got, exits)
+	}
+}
+
 func TestDataplane(t *testing.T) {
 	for _, n := range []string{"lm0", "lm-up-a", "lm-up-b", "lm-up-c"} {
 		dummy(t, n)
@@ -185,6 +210,7 @@ func TestDataplane(t *testing.T) {
 	if err := d.Route(peer, "lm-up-b"); err != nil {
 		t.Fatal(err)
 	}
+	checkPeerExits(t, peer, "lm-up-b")
 	if got := peerRules(t, d, peer); len(got) != 1 || got[0].Table != tableBase+1 {
 		t.Fatalf("after Route b: %v", got)
 	}
@@ -225,6 +251,7 @@ func TestDataplane(t *testing.T) {
 	}
 	d.SetAlive("lm-up-a", true)
 	d.Route(peer, "lm-up-b")
+	checkPeerExits(t, peer, "lm-up-a", "lm-up-b")
 	got := pinsTo(tableA)
 	if len(got) != 1 || got[0].Mark != uint32(tableA) || got[0].Mask == nil || *got[0].Mask != 0xffffffff {
 		t.Fatalf("pin rule after moving off a: %+v", got)
@@ -239,6 +266,7 @@ func TestDataplane(t *testing.T) {
 	d.SetAlive("lm-up-b", true)
 	d.Route(peer, "lm-up-b")
 	d.SetAlive("lm-up-a", false)
+	checkPeerExits(t, peer, "lm-up-b")
 	if got := pinsTo(tableA); len(got) != 0 {
 		t.Errorf("pins to a dead upstream survived: %v", got)
 	}
@@ -247,6 +275,7 @@ func TestDataplane(t *testing.T) {
 		t.Errorf("expected a pin to b: %v", got)
 	}
 	d.Unroute(peer)
+	checkPeerExits(t, peer)
 	if got := peerRules(t, d, peer); len(got) != 0 {
 		t.Fatalf("pins survived Unroute: %v", got)
 	}

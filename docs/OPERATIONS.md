@@ -606,8 +606,9 @@ edit their routes, sees providers and may use every upstream.
   default). The daemon narrows every route to them before choosing, `-fallback` included, and the
   user's page shows only them and the upstreams a device of theirs is still routed through. Names
   must exist when written; one removed from the config later is ignored, so a list of only removed
-  names allows nothing and the user's devices are blocked. Changing the exits leaves the routes as
-  they are: they match less, or nothing.
+  names allows nothing and the user's devices are blocked. Changing the exits leaves the saved
+  routes as they are: they match less, or nothing. When permissions narrow, Lotsman clears the
+  device's existing flow pins before applying the new policy. Connections may need to reopen.
 
 ### User links
 

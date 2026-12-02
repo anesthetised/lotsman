@@ -311,6 +311,8 @@ All notable changes to Lotsman are documented here. The format follows
   load; a 200 MiB limit about halves the peak for at most a 20% loss in the slowest case (#106).
 
 ### Fixed
+- Withdrawing an exit permission blocks existing and new traffic through that exit, including
+  flows pinned before a route preference change (#186).
 - Linux release binaries include the production web panel. CI checks the embedded files on amd64
   and arm64 before publishing (#191).
 - Dynamic Outline key fetches omit the `Referer` header on HTTPS redirects to keep credential
