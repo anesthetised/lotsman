@@ -806,10 +806,12 @@ client.
 The helper still reports only flow counts; nothing in it changed.
 
 **Sampler.** `internal/traffic` holds the logic behind a `Source` interface (`Daemon.Counters`
-in production, a fake in tests). One sampler per daemon reads every counter each second
-(`TrafficInterval`), started by `Run` and stopped before the devices close; every Watch stream
-reads its latest sample, so the cost does not grow with viewers. A series' total is the sum of
-the deltas between readings:
+in production, a fake in tests). One sampler per daemon reads the counters each second
+(`TrafficInterval`). `Run` starts it and stops it before closing the devices. The sampler reads
+the downstream device outside the daemon mutex and publishes the peer counters and handshakes
+for status and metrics. Watches combine that sample with current routes and account data.
+The number of downstream device reads stays the same as viewers connect. A traffic series'
+total is the sum of the deltas between readings:
 
 - the first reading of a series counts in full: the daemon creates its devices, so their counters
   start with it, and a peer or upstream added later gained its bytes since the previous sample;
@@ -827,7 +829,7 @@ has not read yet, such as one added since its last sample, has no `traffic` in t
 `total` is unset before the first sample. `lotsman status` is unchanged: it reads the status file
 the daemon writes every health round, where a rate would be stale.
 
-**Cost.** Measured in the Linux test container (Docker on an Apple M1 Max, arm64,
+**Cost of the original traffic sampler.** Measured in the Linux test container (Docker on an Apple M1 Max, arm64,
 `BenchmarkTrafficSample` and `BenchmarkInterfaceCounters`): one sample of a gateway with 50 peers
 and two upstreams takes about 0.2 ms, 85 % of it the downstream device's UAPI dump, plus about
 0.1 ms per upstream for the netlink read. That is under 0.05 % of one core with a handful of

@@ -6,6 +6,8 @@ All notable changes to Lotsman are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- Traffic, status watches and Prometheus share one downstream peer read per second.
+  The read runs outside the daemon mutex (#192).
 - Only loopback Prometheus listeners serve per-device metrics with user and device names (#198).
   Other listeners continue to serve peer counts, upstream health, and host metrics.
 - The Connections filter is a searchable flat list of devices grouped by user, with each device's

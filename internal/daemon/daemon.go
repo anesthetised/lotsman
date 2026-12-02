@@ -45,6 +45,16 @@ type DNSProbeFunc func(ctx context.Context, network, iface string, source netip.
 // a netstack one in tests.
 type TUNFunc func(name string, mtu int) (tun.Device, error)
 
+type downstreamDevice interface {
+	Name() string
+	Configure(string) error
+	AddPeer(awgconf.Peer) error
+	RemovePeer(awgconf.Key) error
+	Up() error
+	Peers() ([]tunnel.PeerStatus, error)
+	Close()
+}
+
 type Deps struct {
 	Version   string
 	Config    *config.Config
@@ -83,7 +93,9 @@ type Daemon struct {
 	hostMu            sync.Mutex // guards hostSnap and hostOK, which the host sampler writes
 	hostSnap          host.Snapshot
 	hostOK            bool
-	sampler           traffic.Sampler // the traffic of peers and upstreams; Run starts it
+	sampler           traffic.Sampler      // the traffic of peers and upstreams; Run starts it
+	sampleMu          sync.Mutex           // serializes downstream samples with each other and teardown; taken before mu
+	peerSamples       map[int64]peerSample // replaced under mu, immutable once published
 
 	transferRuns sync.WaitGroup // transfer probes and speed tests in flight; Run waits for them
 
@@ -96,7 +108,7 @@ type Daemon struct {
 
 	mu             sync.Mutex
 	cfg            *config.Config
-	down           *tunnel.Device
+	down           downstreamDevice
 	ups            []*Upstream
 	assignments    map[netip.Addr]string      // peer address → upstream name
 	exitRights     map[netip.Addr][]string    // rights under which this peer could have acquired routes or pins
@@ -398,6 +410,8 @@ func (d *Daemon) stop() {
 // teardown is stop's part under d.mu. It returns the upstreams' links,
 // which the caller closes without d.mu.
 func (d *Daemon) teardown() []link {
+	d.sampleMu.Lock()
+	defer d.sampleMu.Unlock()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.stopped = true
@@ -415,6 +429,7 @@ func (d *Daemon) teardown() []link {
 	}
 	if d.down != nil {
 		d.down.Close()
+		d.peerSamples = nil
 	}
 	// Closing downstream also stops ingress if disabling it failed. Retry
 	// cleanup before upstream TUNs disappear, while ownership is still known.
@@ -1435,48 +1450,58 @@ type Status struct {
 	Peers     []PeerStatus
 }
 
-func (d *Daemon) Status() Status {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	now := time.Now()
-	var st Status
-	handshakes := d.downstreamHandshakes()
-	routed, active := map[string]int{}, map[string]int{}
-	for key, p := range d.devicePeers {
-		ps := PeerStatus{ID: p.ID, User: p.User, Device: p.Device, Address: p.IP, Upstream: d.assignments[p.IP], LastHandshake: handshakes[key]}
-		st.Peers = append(st.Peers, ps)
-		if ps.Upstream == "" {
+// peerStatuses joins the last device sample with the current identities and
+// routes under d.mu. Each caller owns its slice.
+func (d *Daemon) peerStatuses() []PeerStatus {
+	if len(d.devicePeers) == 0 {
+		return nil
+	}
+	peers := make([]PeerStatus, 0, len(d.devicePeers))
+	for _, p := range d.devicePeers {
+		peers = append(peers, PeerStatus{ID: p.ID, User: p.User, Device: p.Device, Address: p.IP, Upstream: d.assignments[p.IP], LastHandshake: d.peerSamples[p.ID].handshake})
+	}
+	return peers
+}
+
+type clientCount struct{ routed, active int }
+
+func routedClients(peers []PeerStatus, now time.Time) map[string]clientCount {
+	counts := make(map[string]clientCount)
+	for _, p := range peers {
+		if p.Upstream == "" {
 			continue
 		}
-		routed[ps.Upstream]++
-		if now.Sub(ps.LastHandshake) < ActiveWindow {
-			active[ps.Upstream]++
+		c := counts[p.Upstream]
+		c.routed++
+		if now.Sub(p.LastHandshake) < ActiveWindow {
+			c.active++
 		}
+		counts[p.Upstream] = c
 	}
-	slices.SortFunc(st.Peers, func(a, b PeerStatus) int {
-		return cmp.Or(strings.Compare(a.User, b.User), strings.Compare(a.Device, b.Device))
-	})
+	return counts
+}
+
+func (d *Daemon) Status() Status {
+	d.mu.Lock()
+	now := time.Now()
+	st := Status{Peers: d.peerStatuses()}
 	for _, u := range d.ups {
 		s := UpstreamStatus{Name: u.Name, Kind: u.Kind, Geo: u.Geo, Provider: u.Provider, ExpiresAt: d.subscriptionExpiry(u.Upstream), RoutingBlock: d.subscriptionBlock(u.Upstream, now), Interface: u.InterfaceName(), State: u.Tracker.State(), Degraded: d.degraded(u),
-			Latency: u.Tracker.Latency(), Routed: routed[u.Name], Active: active[u.Name], Speed: d.speedOf(u), Incidents: d.openKinds(u.Name)}
+			Latency: u.Tracker.Latency(), Speed: d.speedOf(u), Incidents: d.openKinds(u.Name)}
 		if peer := u.link.Stats().Peer; peer != nil {
 			s.LastHandshake = peer.LastHandshake
 		}
 		st.Upstreams = append(st.Upstreams, s)
 	}
-	return st
-}
+	d.mu.Unlock()
 
-// downstreamHandshakes maps each client key to its last handshake; callers hold d.mu.
-func (d *Daemon) downstreamHandshakes() map[awgconf.Key]time.Time {
-	out := map[awgconf.Key]time.Time{}
-	if d.down == nil {
-		return out
+	counts := routedClients(st.Peers, now)
+	for i, u := range st.Upstreams {
+		c := counts[u.Name]
+		st.Upstreams[i].Routed, st.Upstreams[i].Active = c.routed, c.active
 	}
-	if peers, err := d.down.Peers(); err == nil {
-		for _, p := range peers {
-			out[p.PublicKey] = p.LastHandshake
-		}
-	}
-	return out
+	slices.SortFunc(st.Peers, func(a, b PeerStatus) int {
+		return cmp.Or(strings.Compare(a.User, b.User), strings.Compare(a.Device, b.Device))
+	})
+	return st
 }
