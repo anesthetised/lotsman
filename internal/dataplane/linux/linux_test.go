@@ -32,6 +32,34 @@ func dummy(t *testing.T, name string) {
 	t.Cleanup(func() { netlink.LinkDel(link) })
 }
 
+func TestMetricsInputOnlyForNonLoopback(t *testing.T) {
+	dummy(t, "lm0")
+	down := dataplane.Interface{Name: "lm0", Addr: netip.MustParsePrefix("10.77.0.1/24")}
+	for _, tt := range []struct {
+		addr  string
+		allow bool
+	}{
+		{"127.0.0.1:19100", false},
+		{"[::ffff:127.0.0.1]:19100", false},
+		{"10.77.0.1:19100", true},
+	} {
+		t.Run(tt.addr, func(t *testing.T) {
+			d := New()
+			if err := d.Setup(down, nil, 1380, netip.MustParseAddrPort(tt.addr)); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { d.Teardown() })
+			out, err := exec.Command("nft", "-n", "list", "chain", "inet", nftTable, "input").CombinedOutput()
+			if err != nil {
+				t.Fatalf("list input chain: %v\n%s", err, out)
+			}
+			if got := bytes.Contains(out, []byte("tcp dport 19100")); got != tt.allow {
+				t.Errorf("metrics port has input rule = %t, want %t\n%s", got, tt.allow, out)
+			}
+		})
+	}
+}
+
 func peerRules(t *testing.T, d *Dataplane, peer netip.Addr) []netlink.Rule {
 	t.Helper()
 	rules, err := d.rulesFor(peer)

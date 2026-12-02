@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"net/netip"
 	"runtime"
 	"time"
 
@@ -185,29 +186,32 @@ func (d *Daemon) daemonMetrics() []metrics.Sample {
 		}
 	}
 	users, connected, blocked := map[string]bool{}, 0, 0
+	listen, _ := netip.ParseAddrPort(d.cfg.Metrics.Listen) // validated by config; zero when disabled
+	includePeerNames := listen.Addr().IsLoopback()
 	for key, p := range d.devicePeers {
-		labels := []metrics.Label{{Name: "user", Value: p.User}, {Name: "device", Value: p.Device}}
 		users[p.User] = true
-		_, routed := d.assignments[p.IP]
+		name, routed := d.assignments[p.IP]
 		if !routed {
 			blocked++
 		}
-		online := false
-		if st, ok := status[key]; ok {
-			online = !st.LastHandshake.IsZero() && now.Sub(st.LastHandshake) < ActiveWindow
-		}
+		st, hasStatus := status[key]
+		online := !st.LastHandshake.IsZero() && now.Sub(st.LastHandshake) < ActiveWindow
 		if online {
 			connected++
 		}
+		if !includePeerNames {
+			continue
+		}
+		labels := []metrics.Label{{Name: "user", Value: p.User}, {Name: "device", Value: p.Device}}
 		out = append(out, sample("lotsman_peer_connected", boolean(online), labels...))
-		if st, ok := status[key]; ok {
+		if hasStatus {
 			out = append(out,
 				sample("lotsman_peer_receive_bytes_total", float64(st.RxBytes), labels...),
 				sample("lotsman_peer_transmit_bytes_total", float64(st.TxBytes), labels...),
 				sample("lotsman_peer_last_handshake_timestamp_seconds", unixOrZero(st.LastHandshake), labels...),
 			)
 		}
-		if name, ok := d.assignments[p.IP]; ok {
+		if routed {
 			out = append(out, sample("lotsman_peer_upstream", 1, append(labels, metrics.Label{Name: "upstream", Value: name})...))
 		}
 	}

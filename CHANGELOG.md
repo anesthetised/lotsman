@@ -6,6 +6,8 @@ All notable changes to Lotsman are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- Only loopback Prometheus listeners serve per-device metrics with user and device names (#198).
+  Other listeners continue to serve peer counts, upstream health, and host metrics.
 - The Connections filter is a searchable flat list of devices grouped by user, with each device's
   exit beside it. The choice shows as removable chips under the title.
 

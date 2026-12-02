@@ -962,7 +962,7 @@ func (d *Dataplane) installTable(c *nftables.Conn, down string, gateway netip.Ad
 	// clients, ICMP errors included. Cryptokey routing pins each client's source.
 	rule(input, iifIs(down), ctEstablished, accepting)
 	rule(input, iifIs(down), daddrIs(gateway), icmpEchoRequest, accepting)
-	if a := metrics.Addr().Unmap(); a.Is4() { // the tunnel carries only IPv4
+	if a := metrics.Addr().Unmap(); a.Is4() && !a.IsLoopback() {
 		rule(input, iifIs(down), daddrIs(a), tcpDport(metrics.Port()), accepting)
 	}
 	rule(input, iifIs(down), dropping)

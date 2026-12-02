@@ -65,8 +65,8 @@ type Users struct {
 // DefaultMaxDevices is users.max_devices when the config does not set it.
 const DefaultMaxDevices = 5
 
-// Metrics enables the Prometheus endpoint when Listen is set. The endpoint
-// names users, so it must not be bound to an unspecified address.
+// Metrics enables the Prometheus endpoint when Listen is set. Loopback
+// listeners also expose series identifying individual users and devices.
 type Metrics struct {
 	Listen string `yaml:"listen"`
 }
@@ -416,8 +416,8 @@ func (c *Config) Validate() error {
 		if err != nil {
 			return fmt.Errorf("metrics.listen: %w", err)
 		}
-		if ap.Addr().IsUnspecified() {
-			return fmt.Errorf("metrics.listen: %s would expose user names to everyone; bind the tunnel or loopback address", ap.Addr())
+		if ap.Addr().Unmap().WithZone("").IsUnspecified() {
+			return fmt.Errorf("metrics.listen: unspecified address %s; bind a specific address", ap.Addr())
 		}
 	}
 	return nil
