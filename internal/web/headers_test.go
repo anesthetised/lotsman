@@ -121,5 +121,6 @@ func TestClientAddrReachesAuthenticator(t *testing.T) {
 
 type authFunc func(*http.Request) error
 
-func (f authFunc) Operator(r *http.Request) error       { return f(r) }
-func (f authFunc) User(r *http.Request) (string, error) { return "", f(r) }
+func (f authFunc) Operator(r *http.Request) error        { return f(r) }
+func (f authFunc) RecheckOperator(r *http.Request) error { return f(r) }
+func (f authFunc) User(r *http.Request) (string, error)  { return "", f(r) }

@@ -49,19 +49,48 @@ func TestLimiter(t *testing.T) {
 	}
 }
 
-func TestLimiterForgetsFullBuckets(t *testing.T) {
-	l := New[int](time.Second, 1)
-	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
-	for i := range pruneAt {
-		l.Allow(i, now)
+func TestCapacityAndRetry(t *testing.T) {
+	const capacity = 2
+	l := NewWithCapacity[int](time.Minute, 2, capacity)
+	now := time.Unix(0, 0)
+	for range 2 {
+		if !l.Allow(0, now) {
+			t.Fatal("initial allowance refused for key 0")
+		}
 	}
-	l.Allow(-1, now.Add(time.Second)) // every earlier bucket is full again
-	if n := len(l.buckets); n != 1 {
-		t.Errorf("%d buckets kept, want only the newest", n)
+	if !l.Allow(1, now) {
+		t.Fatal("initial allowance refused for key 1")
 	}
-	l.Allow(-2, now.Add(time.Second))
-	if !l.Exhausted(-1, now.Add(time.Second)) {
-		t.Error("pruning forgot a bucket that was not full")
+	later := now.Add(15 * time.Second)
+	for key := 2; key < 12; key++ {
+		if !l.Exhausted(key, later) || l.Allow(key, later) {
+			t.Fatalf("admitted key %d while saturated", key)
+		}
+		if w := l.Wait(key, later); w != 45*time.Second {
+			t.Fatalf("new key wait = %s, want 45s", w)
+		}
+	}
+	if !l.Exhausted(0, later) || l.Wait(0, later) != 45*time.Second {
+		t.Fatal("existing budget changed under pressure")
+	}
+	if !l.Allow(1, later) {
+		t.Fatal("remaining token in a tracked bucket refused")
+	}
+	if w := l.Wait(2, later); w != 105*time.Second {
+		t.Fatalf("new key wait after using the remaining token = %s, want 105s", w)
+	}
+
+	later = now.Add(2 * time.Minute)
+	for key := 2; key < 12; key++ {
+		if l.Exhausted(key, later) || l.Wait(key, later) != 0 {
+			t.Fatal("a non-consuming check took a recovered slot")
+		}
+	}
+	if !l.Allow(2, later) || !l.Allow(3, later) || l.Allow(4, later) {
+		t.Fatal("recovered slots did not admit exactly two new clients")
+	}
+	if n := len(l.buckets); n != capacity {
+		t.Errorf("kept %d buckets, want %d", n, capacity)
 	}
 }
 

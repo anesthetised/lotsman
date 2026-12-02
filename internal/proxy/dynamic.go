@@ -82,6 +82,8 @@ func NewFetchClient(roots *x509.CertPool) *http.Client {
 			if req.URL.Scheme != "https" {
 				return errors.New("redirect to a non-https URL refused")
 			}
+			// The previous URL is a credential and must not be sent as a referrer.
+			req.Header.Del("Referer")
 			return nil
 		},
 	}
@@ -97,9 +99,14 @@ func FetchKey(ctx context.Context, client *http.Client, loc *Location) (Key, str
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		// A *url.Error quotes the URL; what it wraps does not.
+		// A *url.Error quotes the request URL.
 		if ue, ok := errors.AsType[*url.Error](err); ok {
 			err = ue.Err
+		}
+		// net/http reports a malformed redirect as an untyped error that
+		// includes the entire Location header.
+		if strings.HasPrefix(err.Error(), "failed to parse Location header ") {
+			return nil, "", errors.New("fetch dynamic key: malformed redirect URL")
 		}
 		return nil, "", fmt.Errorf("fetch dynamic key: %w", err)
 	}

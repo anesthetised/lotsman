@@ -121,6 +121,7 @@ func (x *ResolveLinkRequest) GetToken() string {
 type ResolveLinkResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	User          string                 `protobuf:"bytes,1,opt,name=user,proto3" json:"user,omitempty"`
+	Account       string                 `protobuf:"bytes,2,opt,name=account,proto3" json:"account,omitempty"` // immutable account generation, for the panel only
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -158,6 +159,13 @@ func (*ResolveLinkResponse) Descriptor() ([]byte, []int) {
 func (x *ResolveLinkResponse) GetUser() string {
 	if x != nil {
 		return x.User
+	}
+	return ""
+}
+
+func (x *ResolveLinkResponse) GetAccount() string {
+	if x != nil {
+		return x.Account
 	}
 	return ""
 }
@@ -414,9 +422,10 @@ const file_lotsman_v1_user_self_proto_rawDesc = "" +
 	"\x1alotsman/v1/user_self.proto\x12\n" +
 	"lotsman.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x18lotsman/v1/history.proto\x1a\x17lotsman/v1/status.proto\x1a\x15lotsman/v1/user.proto\"*\n" +
 	"\x12ResolveLinkRequest\x12\x14\n" +
-	"\x05token\x18\x01 \x01(\tR\x05token\")\n" +
+	"\x05token\x18\x01 \x01(\tR\x05token\"C\n" +
 	"\x13ResolveLinkResponse\x12\x12\n" +
-	"\x04user\x18\x01 \x01(\tR\x04user\"\x10\n" +
+	"\x04user\x18\x01 \x01(\tR\x04user\x12\x18\n" +
+	"\aaccount\x18\x02 \x01(\tR\aaccount\"\x10\n" +
 	"\x0eGetSelfRequest\"W\n" +
 	"\x14AddSelfDeviceRequest\x12\x16\n" +
 	"\x06device\x18\x01 \x01(\tR\x06device\x12'\n" +

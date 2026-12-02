@@ -186,8 +186,10 @@ func TestValidationErrors(t *testing.T) {
 		"probe without port":     {"health", "health: {probe: 1.1.1.1}\n", "health.probe:"},
 		"down_after zero":        {"health", "health: {down_after: 0}\n", "health.down_after"},
 		"metrics without port":   {"metrics", "metrics: {listen: 10.77.0.1}\n", "metrics.listen:"},
-		"metrics on any address": {"metrics", "metrics: {listen: 0.0.0.0:9100}\n", "would expose user names"},
-		"metrics on any v6":      {"metrics", "metrics: {listen: '[::]:9100'}\n", "would expose user names"},
+		"metrics on any address": {"metrics", "metrics: {listen: 0.0.0.0:9100}\n", "unspecified address"},
+		"metrics on any v6":      {"metrics", "metrics: {listen: '[::]:9100'}\n", "unspecified address"},
+		"metrics mapped any v4":  {"metrics", "metrics: {listen: '[::ffff:0.0.0.0]:9100'}\n", "unspecified address"},
+		"metrics scoped any v6":  {"metrics", "metrics: {listen: '[::%lo]:9100'}\n", "unspecified address"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

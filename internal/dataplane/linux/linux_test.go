@@ -4,7 +4,9 @@ package linux
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"os/exec"
@@ -28,6 +30,34 @@ func dummy(t *testing.T, name string) {
 		t.Fatalf("add dummy %s: %v (run as root with NET_ADMIN)", name, err)
 	}
 	t.Cleanup(func() { netlink.LinkDel(link) })
+}
+
+func TestMetricsInputOnlyForNonLoopback(t *testing.T) {
+	dummy(t, "lm0")
+	down := dataplane.Interface{Name: "lm0", Addr: netip.MustParsePrefix("10.77.0.1/24")}
+	for _, tt := range []struct {
+		addr  string
+		allow bool
+	}{
+		{"127.0.0.1:19100", false},
+		{"[::ffff:127.0.0.1]:19100", false},
+		{"10.77.0.1:19100", true},
+	} {
+		t.Run(tt.addr, func(t *testing.T) {
+			d := New()
+			if err := d.Setup(down, nil, 1380, netip.MustParseAddrPort(tt.addr)); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { d.Teardown() })
+			out, err := exec.Command("nft", "-n", "list", "chain", "inet", nftTable, "input").CombinedOutput()
+			if err != nil {
+				t.Fatalf("list input chain: %v\n%s", err, out)
+			}
+			if got := bytes.Contains(out, []byte("tcp dport 19100")); got != tt.allow {
+				t.Errorf("metrics port has input rule = %t, want %t\n%s", got, tt.allow, out)
+			}
+		})
+	}
 }
 
 func peerRules(t *testing.T, d *Dataplane, peer netip.Addr) []netlink.Rule {
@@ -75,6 +105,31 @@ func foreignRules(t *testing.T) int {
 		}
 	}
 	return n
+}
+
+// These are the per-peer forwarding permissions the kernel actually installed.
+// Both directions of a forwarded flow must match the peer and its exit.
+func checkPeerExits(t *testing.T, peer netip.Addr, exits ...string) {
+	t.Helper()
+	c := &nftables.Conn{}
+	set, err := c.GetSetByName(&nftables.Table{Family: nftables.TableFamilyINet, Name: nftTable}, peerSetName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	elems, err := c.GetSetElements(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range elems {
+		if bytes.HasPrefix(e.Key, peer.AsSlice()) {
+			got = append(got, string(bytes.TrimRight(e.Key[4:], "\x00")))
+		}
+	}
+	sort.Strings(got)
+	if !reflect.DeepEqual(got, exits) {
+		t.Errorf("forwarding permissions for %s = %q, want %q", peer, got, exits)
+	}
 }
 
 func TestDataplane(t *testing.T) {
@@ -128,7 +183,7 @@ func TestDataplane(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]int{"forward": 5, "input": 3, "postrouting": 1, "restore_mark": 1, "stamp_mark": 1}
+	want := map[string]int{"forward": 5, "input": 5, "postrouting": 1, "restore_mark": 1, "stamp_mark": 1}
 	for _, ch := range chains {
 		if ch.Table.Name != nftTable {
 			continue
@@ -185,6 +240,7 @@ func TestDataplane(t *testing.T) {
 	if err := d.Route(peer, "lm-up-b"); err != nil {
 		t.Fatal(err)
 	}
+	checkPeerExits(t, peer, "lm-up-b")
 	if got := peerRules(t, d, peer); len(got) != 1 || got[0].Table != tableBase+1 {
 		t.Fatalf("after Route b: %v", got)
 	}
@@ -225,6 +281,7 @@ func TestDataplane(t *testing.T) {
 	}
 	d.SetAlive("lm-up-a", true)
 	d.Route(peer, "lm-up-b")
+	checkPeerExits(t, peer, "lm-up-a", "lm-up-b")
 	got := pinsTo(tableA)
 	if len(got) != 1 || got[0].Mark != uint32(tableA) || got[0].Mask == nil || *got[0].Mask != 0xffffffff {
 		t.Fatalf("pin rule after moving off a: %+v", got)
@@ -239,6 +296,7 @@ func TestDataplane(t *testing.T) {
 	d.SetAlive("lm-up-b", true)
 	d.Route(peer, "lm-up-b")
 	d.SetAlive("lm-up-a", false)
+	checkPeerExits(t, peer, "lm-up-b")
 	if got := pinsTo(tableA); len(got) != 0 {
 		t.Errorf("pins to a dead upstream survived: %v", got)
 	}
@@ -247,6 +305,7 @@ func TestDataplane(t *testing.T) {
 		t.Errorf("expected a pin to b: %v", got)
 	}
 	d.Unroute(peer)
+	checkPeerExits(t, peer)
 	if got := peerRules(t, d, peer); len(got) != 0 {
 		t.Fatalf("pins survived Unroute: %v", got)
 	}
@@ -341,6 +400,75 @@ func TestDataplane(t *testing.T) {
 	if err := d.Teardown(); err != nil {
 		t.Errorf("second teardown: %v", err)
 	}
+}
+
+func TestRouteRetriesOldRuleDeletion(t *testing.T) {
+	down := dataplane.Interface{Name: "lm0", Addr: netip.MustParsePrefix("10.77.0.1/16")}
+	ups := []dataplane.Interface{
+		{Name: "lm-up-a", Addr: netip.MustParsePrefix("10.8.0.2/32")},
+		{Name: "lm-up-b", Addr: netip.MustParsePrefix("10.9.0.2/32")},
+	}
+	dummy(t, down.Name)
+	for _, up := range ups {
+		dummy(t, up.Name)
+	}
+	d := New()
+	t.Cleanup(func() { d.Teardown() })
+	if err := d.Setup(down, ups, 1380, netip.AddrPort{}); err != nil {
+		t.Fatal(err)
+	}
+	peer := netip.MustParseAddr("10.77.0.5")
+	old, next := ups[0].Name, ups[1].Name
+	oldTable, nextTable := d.tables[old], d.tables[next]
+	foreignTable := tableLimit + 1
+	foreignRule(t, peerRulePriority, peer.String(), foreignTable)
+	if err := d.SetAlive(old, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Route(peer, old); err != nil {
+		t.Fatal(err)
+	}
+	checkRules := func(ordinary map[int]int) {
+		t.Helper()
+		got := make(map[int]int)
+		for _, r := range rulesAt(t, peerRulePriority) {
+			if r.Src != nil && r.Src.IP.Equal(peer.AsSlice()) {
+				got[r.Table]++
+			}
+		}
+		if !maps.Equal(got, ordinary) {
+			t.Errorf("ordinary rules per table = %v, want %v", got, ordinary)
+		}
+		var pins []netlink.Rule
+		for _, r := range rulesAt(t, pinRulePriority) {
+			if r.Src != nil && r.Src.IP.Equal(peer.AsSlice()) {
+				pins = append(pins, r)
+			}
+		}
+		if len(pins) != 1 || pins[0].Table != oldTable || pins[0].Mark != uint32(oldTable) ||
+			pins[0].Mask == nil || *pins[0].Mask != 0xffffffff {
+			t.Errorf("pin rules = %v, want one marked pin to table %d", pins, oldTable)
+		}
+	}
+
+	fault := errors.New("injected old rule deletion failure")
+	err := d.route(peer, next, func(r *netlink.Rule) error {
+		if r.Table == oldTable && r.Priority == peerRulePriority {
+			return fault
+		}
+		return netlink.RuleDel(r)
+	})
+	if !errors.Is(err, fault) {
+		t.Fatalf("route returned %v, want %v", err, fault)
+	}
+	checkRules(map[int]int{oldTable: 1, nextTable: 1, foreignTable: 1})
+	checkPeerExits(t, peer, old)
+
+	if err := d.Route(peer, next); err != nil {
+		t.Fatal(err)
+	}
+	checkRules(map[int]int{nextTable: 1, foreignTable: 1})
+	checkPeerExits(t, peer, old, next)
 }
 
 // foreignRule installs a rule that belongs to someone else and removes it when the test ends.

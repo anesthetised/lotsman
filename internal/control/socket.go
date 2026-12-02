@@ -19,13 +19,13 @@ import (
 const (
 	// SocketPath is where the daemon serves the API.
 	SocketPath = "/run/lotsman/control.sock"
-	// Group is the system group that may connect to the socket: the web
-	// panel's user.
-	Group = "lotsman-web"
-	// UserHeader names the user a self-service RPC acts for. Only the
+	// PanelUser and Group are the panel's system account and socket group.
+	PanelUser = "lotsman-web"
+	Group     = PanelUser
+	// AccountHeader carries the immutable generation a self-service RPC acts for. Only the
 	// panel sets it, after resolving the user's link, and it strips the
 	// header from every browser request.
-	UserHeader = "Lotsman-User"
+	AccountHeader = "Lotsman-Account"
 )
 
 // Listen creates the unix socket at path with mode 0660 and the given group.
@@ -34,8 +34,12 @@ const (
 // accepts connections is refused, as it belongs to a daemon in another
 // network namespace. Without the group the socket is root-only (0600) and a
 // warning is logged: the gateway does not need the panel to run. Closing
-// the listener removes the socket.
+// the listener removes the socket. Linux also checks the connecting UID.
 func Listen(path, group string, log *slog.Logger) (net.Listener, error) {
+	return listen(path, group, PanelUser, log)
+}
+
+func listen(path, group, panelUser string, log *slog.Logger) (net.Listener, error) {
 	gid, mode := -1, os.FileMode(0o600)
 	g, err := user.LookupGroup(group)
 	if err == nil {
@@ -64,12 +68,12 @@ func Listen(path, group string, log *slog.Logger) (net.Listener, error) {
 	}
 	defer os.RemoveAll(private)
 	tmp := filepath.Join(private, "control.sock")
-	ln, err := net.Listen("unix", tmp)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: tmp, Net: "unix"})
 	if err != nil {
 		return nil, fmt.Errorf("control socket: %w", err)
 	}
 	// The socket moves, so Close removes it by its final path instead.
-	ln.(*net.UnixListener).SetUnlinkOnClose(false)
+	ln.SetUnlinkOnClose(false)
 	err = os.Chmod(tmp, mode)
 	if err == nil && gid >= 0 {
 		err = os.Chown(tmp, -1, gid)
@@ -81,7 +85,7 @@ func Listen(path, group string, log *slog.Logger) (net.Listener, error) {
 		ln.Close()
 		return nil, fmt.Errorf("control socket: %w", err)
 	}
-	return &listener{Listener: ln, path: path}, nil
+	return &listener{Listener: panelListener(ln, panelUser), path: path}, nil
 }
 
 // listener removes its socket when closed.

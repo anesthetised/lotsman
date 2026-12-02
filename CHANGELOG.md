@@ -6,6 +6,10 @@ All notable changes to Lotsman are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- Traffic, status watches and Prometheus share one downstream peer read per second.
+  The read runs outside the daemon mutex (#192).
+- Only loopback Prometheus listeners serve per-device metrics with user and device names (#198).
+  Other listeners continue to serve peer counts, upstream health, and host metrics.
 - The Connections filter is a searchable flat list of devices grouped by user, with each device's
   exit beside it. The choice shows as removable chips under the title.
 
@@ -311,6 +315,30 @@ All notable changes to Lotsman are documented here. The format follows
   load; a 200 MiB limit about halves the peak for at most a 20% loss in the slowest case (#106).
 
 ### Fixed
+- Live status and panel-issued client configs retain the applied client MTU until the
+  dataplane accepts the next one (#194).
+- On Linux the control socket verifies the connecting UID and admits root and the
+  `lotsman-web` account (#196).
+- AWG and proxy upstreams accept host-local replies to gateway-initiated traffic and drop
+  unsolicited inbound connections (#190).
+- Sign-in and self-service rate limiters preserve existing budgets at capacity and wait for a
+  bucket to refill before admitting a new client or account (#193).
+- Operator live streams stop within 35 seconds of sign-out, passkey revocation or session expiry.
+  Watching alone does not reset the idle timeout (#187).
+- Outline quota updates reserve the SQLite writer before reading, so concurrent commits do not
+  invalidate the transaction's read snapshot (#195).
+- Retrying a route change after old-rule deletion fails removes the stale rule and preserves
+  valid flow pins (#189).
+- Self-service authorization follows the account's lifetime. Reusing a name never grants the
+  replacement account access through a cached link from a previous account (#185).
+- The daemon publishes `status.json` atomically with owner-only permissions and removes any
+  temporary status file left by older binaries (#197).
+- Withdrawing an exit permission blocks existing and new traffic through that exit, including
+  flows pinned before a route preference change (#186).
+- Linux release binaries include the production web panel. CI checks the embedded files on amd64
+  and arm64 before publishing (#191).
+- Dynamic Outline key fetches omit the `Referer` header on HTTPS redirects and redact malformed
+  redirect URLs in errors (#188).
 - Config downloads in both web panels preserve the `.conf` extension in browsers
   that append `.txt` to downloads with a plain-text MIME type.
 - AWG upstreams on low-PMTU paths can set `disable_udp_gso: true` to avoid

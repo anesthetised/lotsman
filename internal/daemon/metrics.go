@@ -1,15 +1,13 @@
 package daemon
 
 import (
+	"net/netip"
 	"runtime"
 	"time"
-
-	"github.com/anesthetised/lotsman/internal/awgconf"
 
 	"github.com/anesthetised/lotsman/internal/health"
 	"github.com/anesthetised/lotsman/internal/metrics"
 	"github.com/anesthetised/lotsman/internal/store"
-	"github.com/anesthetised/lotsman/internal/tunnel"
 )
 
 // Families lists every metric the daemon exposes.
@@ -91,47 +89,36 @@ func sample(name string, value float64, labels ...metrics.Label) metrics.Sample 
 	return metrics.Sample{Name: name, Labels: labels, Value: value}
 }
 
-// daemonMetrics are the upstreams', clients' and incidents' series, read under d.mu.
+// daemonMetrics snapshots routing state under d.mu and builds the client series after releasing it.
 func (d *Daemon) daemonMetrics() []metrics.Sample {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 
 	out := []metrics.Sample{
 		sample("lotsman_build_info", 1, metrics.Label{Name: "version", Value: d.version}),
-		sample("lotsman_client_mtu", float64(d.clientMTU())),
+		sample("lotsman_client_mtu", float64(d.appliedClientMTU)),
 		sample("lotsman_reloads_total", float64(d.reloads[0]), metrics.Label{Name: "result", Value: "ok"}),
 		sample("lotsman_reloads_total", float64(d.reloads[1]), metrics.Label{Name: "result", Value: "error"}),
 		sample("lotsman_firewall_repairs_total", float64(d.repairs)),
 	}
 
 	now := time.Now()
-	handshakes := d.downstreamHandshakes()
-	clients, active := map[string]int{}, map[string]int{}
-	for key, p := range d.devicePeers {
-		name, ok := d.assignments[p.IP]
-		if !ok {
-			continue
-		}
-		clients[name]++
-		if now.Sub(handshakes[key]) < ActiveWindow {
-			active[name]++
-		}
-	}
+	peers := d.peerStatuses()
+	samples := d.peerSamples
 	for key, n := range d.incidentsOpened {
 		labels := []metrics.Label{{Name: "upstream", Value: key.upstream}, {Name: "kind", Value: string(key.kind)}}
 		out = append(out,
 			sample("lotsman_incidents_opened_total", float64(n), labels...),
 			sample("lotsman_incidents_open", boolean(d.incidents[key] != nil), labels...))
 	}
+	upstreams := make([]metrics.Label, 0, len(d.ups))
 	for _, u := range d.ups {
 		up := metrics.Label{Name: "upstream", Value: u.Name}
+		upstreams = append(upstreams, up)
 		out = append(out,
 			sample("lotsman_upstream_info", 1, up, metrics.Label{Name: "kind", Value: u.Kind}, metrics.Label{Name: "interface", Value: u.InterfaceName()}),
 			sample("lotsman_upstream_up", boolean(u.Tracker.State() == health.Up), up),
 			sample("lotsman_upstream_degraded", boolean(d.degraded(u)), up),
 			sample("lotsman_upstream_probe_latency_seconds", u.Tracker.Latency().Seconds(), up),
-			sample("lotsman_upstream_clients", float64(clients[u.Name]), up),
-			sample("lotsman_upstream_active_clients", float64(active[u.Name]), up),
 			sample("lotsman_reroutes_total", float64(d.reroutes[u.Name]), up),
 		)
 		if c := d.probes[u.Name]; c != nil {
@@ -175,45 +162,52 @@ func (d *Daemon) daemonMetrics() []metrics.Sample {
 		}
 	}
 
-	if d.down == nil {
+	hasDownstream, stopped := d.down != nil, d.stopped
+	includePeerNames := false
+	if hasDownstream {
+		listen, _ := netip.ParseAddrPort(d.cfg.Metrics.Listen) // validated by config; zero when disabled
+		includePeerNames = listen.Addr().IsLoopback()
+	}
+	d.mu.Unlock()
+
+	counts := routedClients(peers, now)
+	for _, up := range upstreams {
+		c := counts[up.Value]
+		out = append(out, sample("lotsman_upstream_clients", float64(c.routed), up),
+			sample("lotsman_upstream_active_clients", float64(c.active), up))
+	}
+	if !hasDownstream {
 		return out
 	}
-	status := map[awgconf.Key]tunnel.PeerStatus{}
-	if peers, err := d.down.Peers(); err == nil {
-		for _, p := range peers {
-			status[p.PublicKey] = p
-		}
-	}
 	users, connected, blocked := map[string]bool{}, 0, 0
-	for key, p := range d.devicePeers {
-		labels := []metrics.Label{{Name: "user", Value: p.User}, {Name: "device", Value: p.Device}}
+	for _, p := range peers {
 		users[p.User] = true
-		_, routed := d.assignments[p.IP]
-		if !routed {
+		if p.Upstream == "" {
 			blocked++
 		}
-		online := false
-		if st, ok := status[key]; ok {
-			online = !st.LastHandshake.IsZero() && now.Sub(st.LastHandshake) < ActiveWindow
-		}
+		online := !p.LastHandshake.IsZero() && now.Sub(p.LastHandshake) < ActiveWindow
 		if online {
 			connected++
 		}
+		if !includePeerNames {
+			continue
+		}
+		labels := []metrics.Label{{Name: "user", Value: p.User}, {Name: "device", Value: p.Device}}
 		out = append(out, sample("lotsman_peer_connected", boolean(online), labels...))
-		if st, ok := status[key]; ok {
+		if st := samples[p.ID]; !st.unavailable && !stopped {
 			out = append(out,
-				sample("lotsman_peer_receive_bytes_total", float64(st.RxBytes), labels...),
-				sample("lotsman_peer_transmit_bytes_total", float64(st.TxBytes), labels...),
-				sample("lotsman_peer_last_handshake_timestamp_seconds", unixOrZero(st.LastHandshake), labels...),
+				sample("lotsman_peer_receive_bytes_total", float64(st.bytes.Up), labels...),
+				sample("lotsman_peer_transmit_bytes_total", float64(st.bytes.Down), labels...),
+				sample("lotsman_peer_last_handshake_timestamp_seconds", unixOrZero(p.LastHandshake), labels...),
 			)
 		}
-		if name, ok := d.assignments[p.IP]; ok {
-			out = append(out, sample("lotsman_peer_upstream", 1, append(labels, metrics.Label{Name: "upstream", Value: name})...))
+		if p.Upstream != "" {
+			out = append(out, sample("lotsman_peer_upstream", 1, append(labels, metrics.Label{Name: "upstream", Value: p.Upstream})...))
 		}
 	}
 	return append(out,
 		sample("lotsman_users_with_devices", float64(len(users))),
-		sample("lotsman_peers", float64(len(d.devicePeers))),
+		sample("lotsman_peers", float64(len(peers))),
 		sample("lotsman_peers_connected", float64(connected)),
 		sample("lotsman_peers_blocked", float64(blocked)),
 	)

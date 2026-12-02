@@ -54,8 +54,7 @@ type api struct {
 	proxy  *httputil.ReverseProxy
 	errors *connecthttp.ErrorWriter
 	log    *slog.Logger
-	// recheck is how often a user's call that is still running, such as a
-	// Watch stream, checks that its link still resolves.
+	// recheck is how often open user calls and operator streams revalidate.
 	recheck time.Duration
 }
 
@@ -87,13 +86,13 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, connect.NewError(connect.CodePermissionDenied, "not available through the panel"))
 		return
 	}
-	var user string
+	var account string
 	var err error
 	switch scope {
 	case Operator:
 		err = a.auth.Operator(r)
 	case User:
-		if user, err = a.auth.User(r); err == nil && user == "" {
+		if account, err = a.auth.User(r); err == nil && account == "" {
 			err = errors.New("no user")
 		}
 	}
@@ -104,6 +103,13 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		a.fail(w, r, err)
 		return
+	}
+
+	ctx := r.Context()
+	if scope == Operator && operatorWatch(procedure) {
+		var stop context.CancelFunc
+		ctx, stop = a.whileAuthorized(r, "operator stream ended: session no longer valid", a.auth.RecheckOperator)
+		defer stop()
 	}
 
 	// Read the whole body under a deadline: requests are small, and the
@@ -121,25 +127,30 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := r.Context()
-	if user != "" {
+	if account != "" {
 		var stop context.CancelFunc
-		ctx, stop = a.whileUser(r, user)
+		ctx, stop = a.whileAuthorized(r, "user call ended: link no longer valid", func(r *http.Request) error {
+			again, err := a.auth.User(r)
+			if err == nil && again != account {
+				return errors.New("link account changed")
+			}
+			return err
+		})
 		defer stop()
 	}
 	out := r.Clone(ctx)
 	out.URL.Path, out.URL.RawPath = procedure, ""
 	out.Header = forwardHeaders(r.Header)
-	if user != "" {
-		out.Header.Set(control.UserHeader, user)
+	if account != "" {
+		out.Header.Set(control.AccountHeader, account)
 	}
 	out.Body, out.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
 	a.proxy.ServeHTTP(w, out)
 }
 
-// whileUser is r's context, cancelled once r's link no longer resolves to
-// user, so a revoked link also ends the streams it opened.
-func (a *api) whileUser(r *http.Request, user string) (context.Context, context.CancelFunc) {
+// whileAuthorized cancels the daemon request if the original credentials
+// expire or are revoked while the call is open.
+func (a *api) whileAuthorized(r *http.Request, message string, check func(*http.Request) error) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(r.Context())
 	go func() {
 		tick := time.NewTicker(a.recheck)
@@ -150,8 +161,8 @@ func (a *api) whileUser(r *http.Request, user string) (context.Context, context.
 				return
 			case <-tick.C:
 			}
-			if again, err := a.auth.User(r); err != nil || again != user {
-				a.log.Debug("user call ended: link no longer valid", "client", ClientAddr(r), "error", err)
+			if err := check(r.WithContext(ctx)); err != nil {
+				a.log.Debug(message, "client", ClientAddr(r), "error", err)
 				cancel()
 				return
 			}
@@ -182,7 +193,8 @@ func (a *api) daemonError(w http.ResponseWriter, r *http.Request, err error) {
 	if r.Context().Err() != nil {
 		return // the browser or the panel went away
 	}
-	a.log.Warn("daemon unreachable", "procedure", r.URL.Path, "error", err)
+	a.log.Warn("daemon unreachable", "procedure", r.URL.Path, "error", err,
+		"hint", "check lotsman.service and the socket path, and run the panel as "+control.PanelUser+" with group "+control.Group)
 	a.fail(w, r, connect.NewError(connect.CodeUnavailable, "the gateway daemon is not reachable"))
 }
 

@@ -422,6 +422,7 @@ func eventually(t *testing.T, what string, cond func() bool) {
 
 func TestDaemon(t *testing.T) {
 	h := newHarness(t)
+	h.cfg.Metrics.Listen = "127.0.0.1:9100"
 	h.st.CreateUser("alice")
 	nlPeer, _ := h.st.AddPeer("alice", "nl", nlRoute, h.cfg.Subnet)
 	euPeer, _ := h.st.AddPeer("alice", "eu", euRoute, h.cfg.Subnet)

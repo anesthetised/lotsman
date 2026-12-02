@@ -25,7 +25,7 @@ user (Amnezia app) ──AWG2──▶ [lm0 TUN] ──kernel policy routing─�
 | Fail-closed | Mandatory | User traffic must never leave via the host's own IP. nftables admits only authorized peers from `lm0` into an `lm-up-*`; all other forwarding from `lm0` is dropped. |
 | Host firewalls | Accept rules inserted into foreign forward chains | Docker's `FORWARD DROP` and ufw would otherwise silently drop forwarded traffic; same approach as Tailscale. |
 | Proxy upstreams | A userspace TCP/IP stack per upstream on its own TUN, flows re-originated through a pluggable dialer (Shadowsocks, VLESS + REALITY through embedded xray-core), each in its own unprivileged helper process | Keeps kernel routing, pinning and fail-closed identical for every upstream kind; a panic in the stack takes down one upstream, not the gateway; see [Proxy upstreams](#proxy-upstreams-outline). |
-| Control API | `lotsman.v1` over Connect on a root-owned unix socket, `/run/lotsman/control.sock` | One typed API for the web panel and, through it, the browser; the socket's file mode is the only boundary, so the daemon needs no authentication of its own; see [Control API](#control-api-127). |
+| Control API | `lotsman.v1` over Connect on a root-owned unix socket, `/run/lotsman/control.sock` | One typed API for the web panel and, through it, the browser. Linux checks socket permissions and peer credentials. See [Control API](#control-api-127). |
 | Web panel | `lotsman web`, a separate unprivileged process that forwards the same API with a scope per RPC | A bug in the browser-facing code runs as `lotsman-web`, not root, and never sees `lotsman.db`; see [Web panel](#web-panel-132). |
 
 ## AmneziaWG implementation notes (verified 2026-09-17)
@@ -91,8 +91,10 @@ that budget down to a multiple of 16. Proxy upstreams contribute their TUN MTU.
 The 80-byte allowance covers IPv6 (40), UDP (8), WireGuard transport header (16), and Poly1305
 tag (16). Both AWG hops assume a 1500-byte outer path and use the IPv6 allowance for either
 address family. Random trailers depend on the datagrams exchanged with the peer.
-Lotsman sets the resulting MTU on `lm0` and writes it into client configs. nftables also clamps
-TCP MSS to the route MTU.
+Lotsman sets the resulting MTU on `lm0` and the daemon writes that applied value into client
+configs. At startup, before the first dataplane setup, the daemon reports the downstream limit.
+On reload it keeps reporting the last applied MTU until the dataplane accepts an update.
+nftables also clamps TCP MSS to the route MTU.
 
 ## Forwarding authorization and shutdown
 
@@ -136,11 +138,10 @@ pinned: every new flow leaving through an upstream gets a conntrack mark equal t
 routing table (`stamp_mark` chain, `ct mark set oifname map @pinmark`); later packets carry the mark
 into routing (`restore_mark` chain, `meta mark set ct mark`); and when a peer moves off an upstream
 that is still alive, a per-peer rule `from <peer> fwmark <table> lookup <table>` (priority 3000,
-ahead of the plain `from <peer>` rule) keeps those flows on it. The pin rules are per peer, so
-`Unroute` revokes the peer in the nftables `authorized_peers` set before removing its rules,
-so even stale pins or main-table connected routes cannot authorize it; when an upstream goes
-down its pins are deleted and the flows follow the peer's current route. Only flows through a dead
-upstream are lost, and those were dead anyway.
+ahead of the plain `from <peer>` rule) keeps those flows on it. Forwarding and replies require
+the peer and upstream interface to be authorized together. `Unroute` removes those pairs before
+deleting the peer's rules, so stale pins and main-table routes cannot grant access. Losing an
+upstream removes its pins. Narrowing a peer's exit permissions clears its pins before re-routing.
 
 ### Throughput health (#87)
 
@@ -517,10 +518,10 @@ bare IP for ICMP. An unknown `peer_id` is `not_found`; a failed conntrack read e
 with `unavailable`, and a build without conntrack (not Linux) answers `failed_precondition`, since
 retrying cannot help there.
 
-- Trust boundary: the socket's peer is trusted, and the file mode is the boundary. The socket is
-  `0660 root:lotsman-web`; whoever can connect has the operator's full control, and the daemon
-  checks no credentials. The `Lotsman-User` header that `UserSelfService` reads is trusted
-  for the same reason: only the panel can send it, and the panel strips it from browsers.
+- The control socket grants full control of the gateway. The file is `0660 root:lotsman-web`.
+  On Linux the daemon also uses `SO_PEERCRED` to admit only UID 0 or the `lotsman-web`
+  account before serving HTTP. The daemon trusts the `Lotsman-Account` header over that socket.
+  The panel sets it and drops any value supplied by a browser.
 - Lifecycle: the socket is created only after the instance locks (#114) are held, so a refused
   second `serve` never touches the running daemon's socket. It is bound inside a temporary
   `0700` directory, given its mode and group, and renamed into place, so it is never reachable
@@ -587,8 +588,8 @@ browser ──https──▶ reverse proxy ──http──▶ lotsman web ─�
 - What reaches the daemon: only the RPC protocol headers (`Content-Type`, `Content-Encoding`,
   `Accept-Encoding`, `Te`, `Connect-*`, `Grpc-*`, `X-Grpc-Web`). Cookies, credentials, forwarded
   addresses and any `Lotsman-*` header from the browser are dropped; for user-scope calls the panel
-  then sets `Lotsman-User` to the user it resolved. It is an allowlist rather than stripping
-  `Lotsman-*` alone, so a future trusted header cannot leak through by default.
+  then sets `Lotsman-Account` to the account generation it resolved. An allowlist keeps future
+  trusted headers from being forwarded by default.
 - Browser checks: API and `/auth/` calls and every non-GET/HEAD request need `Origin` equal to `public_url`'s
   origin; `Host` is never used, so DNS rebinding and a spoofed `Host` get nowhere. Plain page loads
   carry no `Origin` and serve only the public UI. `X-Forwarded-For` is read only when the peer is in
@@ -656,12 +657,13 @@ handlers under `/auth/`, not `lotsman.v1`, and the daemon never sees an operator
   Path=/`, Max-Age 12 h); `sessions` keeps its SHA-256, the passkey, and when it was created and
   last used. It ends after 1 h idle or 12 h in all, on logout, and with its passkey (`ON DELETE
   CASCADE`). A request refreshes the last use at most once a minute. `Authenticator.Operator`
-  looks the session up on every operator RPC; an open `Watch` is not cut when the session ends
-  later. Signing in ends the browser's previous session; expired rows are deleted on lookup and at
-  each sign-in.
+  looks the session up on every operator RPC. Operator `Watch` streams revalidate every 30 s, with
+  a 5 s lookup deadline, without refreshing last use. Signing in ends the browser's previous
+  session; expired rows are deleted on ordinary lookup and at sign-in.
 - Rate limit: a token bucket per client address (`ClientAddr`, so `trusted_proxies` applies; an
   IPv6 /64 is one client): 10 ceremony begins, sign-in and enrollment alike, then one per 30 s.
   Only begins count, since a finish needs a begun ceremony. At most 10,000 clients are remembered.
+  At capacity a new client waits for a tracked bucket to refill.
 - Endpoints, all `POST` with a JSON body: `session` (whether signed in, and as which passkey; signed
   out is a `200`, so a page that asks logs no error), `login/begin|finish`, `enroll/begin|finish`,
   `logout`, and, for a signed-in operator, `passkeys`, `passkeys/revoke` and `enrollments` (issue a
@@ -720,17 +722,21 @@ reaches neither the reverse proxy's access log nor the panel with the page reque
   memory only (no storage; it stays in the address bar, as the link is a bookmark) and sends it on
   every call as `Authorization: Bearer <token>`. A missing or malformed token shows a message and
   calls nothing. The panel's `Links` authenticator resolves it with
-  `UserSelfService.ResolveLink` (internal scope) and sets `Lotsman-User`; the header allowlist drops
-  `Authorization` and any browser `Lotsman-*`. A resolved link is cached for 30 s, keyed by the
-  token's SHA-256 (at most 1024 entries); a failed resolution drops the entry. A user call that is
+  `UserSelfService.ResolveLink` (internal scope) and sets `Lotsman-Account`; the header allowlist
+  drops `Authorization` and any browser `Lotsman-*`. The account generation is the digest of its
+  first issued link. Rotation retains that row and deletion removes it. A resolved generation is
+  cached for 30 s, keyed by the bearer token's SHA-256 (at most 1024 entries). A failed resolution
+  drops the entry. A user call that is
   still running, a Watch stream, re-checks its link every 30 s and is cancelled once it no longer
   resolves, so revoking also ends open streams within a minute. Failed resolutions count per
-  client address (an IPv6 `/64`): 10 at once, then one every 6 s; past that the panel refuses
+  client address (an IPv6 `/64`): 10 at once, then one every 6 s. The limiter tracks at most 1024
+  addresses and defers new uncached clients at capacity until a bucket refills. Past the limit the panel refuses
   (`resource_exhausted`) without asking the daemon. With 256-bit tokens this protects the daemon from
   load, not the tokens from guessing. A malformed token never reaches the daemon; a daemon that does
   not answer is `unavailable` and counts as no failure.
-- Daemon: `UserSelfService` acts for the `Lotsman-User` user: none, more than one value or an
-  unknown user is `unauthenticated`. Another user's peer is `not_found` with the same message as a
+- Daemon: `UserSelfService` verifies the `Lotsman-Account` generation against the store. A missing,
+  repeated or unknown generation is `unauthenticated`. Device access uses that account's snapshot
+  and non-reused device IDs. Another user's peer is `not_found` with the same message as a
   missing one, never `permission_denied`, so a `peer_id` does not reveal whether it exists.
   `AddDevice` enforces `users.max_devices` (default 5; `0` refuses every addition with
   `permission_denied`) and a per-user token bucket of 10 additions, then one every 6 minutes; the
@@ -800,10 +806,12 @@ client.
 The helper still reports only flow counts; nothing in it changed.
 
 **Sampler.** `internal/traffic` holds the logic behind a `Source` interface (`Daemon.Counters`
-in production, a fake in tests). One sampler per daemon reads every counter each second
-(`TrafficInterval`), started by `Run` and stopped before the devices close; every Watch stream
-reads its latest sample, so the cost does not grow with viewers. A series' total is the sum of
-the deltas between readings:
+in production, a fake in tests). One sampler per daemon reads the counters each second
+(`TrafficInterval`). `Run` starts it and stops it before closing the devices. The sampler reads
+the downstream device outside the daemon mutex and publishes the peer counters and handshakes
+for status and metrics. Watches combine that sample with current routes and account data.
+The number of downstream device reads stays the same as viewers connect. A traffic series'
+total is the sum of the deltas between readings:
 
 - the first reading of a series counts in full: the daemon creates its devices, so their counters
   start with it, and a peer or upstream added later gained its bytes since the previous sample;
@@ -821,7 +829,7 @@ has not read yet, such as one added since its last sample, has no `traffic` in t
 `total` is unset before the first sample. `lotsman status` is unchanged: it reads the status file
 the daemon writes every health round, where a rate would be stale.
 
-**Cost.** Measured in the Linux test container (Docker on an Apple M1 Max, arm64,
+**Cost of the original traffic sampler.** Measured in the Linux test container (Docker on an Apple M1 Max, arm64,
 `BenchmarkTrafficSample` and `BenchmarkInterfaceCounters`): one sample of a gateway with 50 peers
 and two upstreams takes about 0.2 ms, 85 % of it the downstream device's UAPI dump, plus about
 0.1 ms per upstream for the netlink read. That is under 0.05 % of one core with a handful of

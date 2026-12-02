@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/anesthetised/lotsman/internal/policy"
 )
 
 func TestLinks(t *testing.T) {
@@ -166,5 +170,85 @@ func TestMigrateFromVersion5(t *testing.T) {
 	backups, _ := filepath.Glob(path + ".v5-*.bak")
 	if len(backups) != 1 {
 		t.Errorf("backups = %v", backups)
+	}
+}
+
+// An active link from an existing database resolves after restart. Its
+// generation survives link rotation and disappears with the account.
+func TestLinkAccountLifetime(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lotsman.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owned, err := s.AddUserPeer("alice", "phone", policy.DefaultRoute(), subnet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.IssueLink("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.ResolveAccount(first)
+	if err != nil || before.Generation == "" {
+		t.Fatalf("original generation: %+v, %v", before, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if after, err := s.ResolveAccount(first); err != nil || after != before {
+		t.Fatalf("existing link after restart: %+v, %v", after, err)
+	}
+	second, err := s.IssueLink("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after, err := s.ResolveAccount(second); err != nil || after != before {
+		t.Fatalf("rotated link: %+v, %v", after, err)
+	}
+	if _, _, err := s.AccountDevices(fmt.Sprintf("%X", hashToken(second))); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a later link hash was accepted as an account generation: %v", err)
+	}
+	_, peers, err := s.AccountDevices(before.Generation)
+	if err != nil || len(peers) != 1 || peers[0].ID != owned.ID {
+		t.Fatalf("account devices after rotation: count %d, err %v", len(peers), err)
+	}
+
+	if err := s.DeleteUser("alice"); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := s.AddUserPeer("alice", "phone", policy.DefaultRoute(), subnet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := s.IssueLink("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := s.ResolveAccount(token)
+	if err != nil || next.Generation == before.Generation || next.Generation == "" {
+		t.Fatalf("replacement generation: %+v, %v", next, err)
+	}
+	if _, _, err := s.AccountDevices(before.Generation); !errors.Is(err, ErrNotFound) {
+		t.Errorf("deleted account lookup: %v", err)
+	}
+	// Each write retains the identity selected before the account changed.
+	if _, err := s.AddAccountPeer(before, "new", policy.DefaultRoute(), subnet); !errors.Is(err, ErrNotFound) {
+		t.Errorf("add by deleted account: %v", err)
+	}
+	if _, err := s.SetPeerRoute(peers[0], nl); !errors.Is(err, ErrNotFound) {
+		t.Errorf("set route by deleted peer ID: %v", err)
+	}
+	if err := s.DeletePeerByID(peers[0].ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("delete by deleted peer ID: %v", err)
+	}
+	_, peers, err = s.AccountDevices(next.Generation)
+	if err != nil || len(peers) != 1 || peers[0].ID != replacement.ID || !reflect.DeepEqual(peers[0].Route, replacement.Route) {
+		t.Errorf("replacement account's devices changed: count %d, err %v", len(peers), err)
 	}
 }

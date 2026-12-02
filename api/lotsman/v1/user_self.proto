@@ -11,7 +11,7 @@ import "lotsman/v1/user.proto";
 
 option go_package = "github.com/anesthetised/lotsman/api/lotsman/v1;lotsmanv1";
 
-// The acting user comes from the `Lotsman-User` request header, which only
+// The acting account comes from the `Lotsman-Account` request header, which only
 // lotsman web sets (after resolving the link) and always strips from browsers.
 service UserSelfService {
   rpc ResolveLink(ResolveLinkRequest) returns (ResolveLinkResponse); // panel only
@@ -42,6 +42,7 @@ message ResolveLinkRequest {
 }
 message ResolveLinkResponse {
   string user = 1;
+  string account = 2; // immutable account generation, for the panel only
 }
 message GetSelfRequest {}
 message AddSelfDeviceRequest {

@@ -45,6 +45,16 @@ type DNSProbeFunc func(ctx context.Context, network, iface string, source netip.
 // a netstack one in tests.
 type TUNFunc func(name string, mtu int) (tun.Device, error)
 
+type downstreamDevice interface {
+	Name() string
+	Configure(string) error
+	AddPeer(awgconf.Peer) error
+	RemovePeer(awgconf.Key) error
+	Up() error
+	Peers() ([]tunnel.PeerStatus, error)
+	Close()
+}
+
 type Deps struct {
 	Version   string
 	Config    *config.Config
@@ -83,7 +93,9 @@ type Daemon struct {
 	hostMu            sync.Mutex // guards hostSnap and hostOK, which the host sampler writes
 	hostSnap          host.Snapshot
 	hostOK            bool
-	sampler           traffic.Sampler // the traffic of peers and upstreams; Run starts it
+	sampler           traffic.Sampler      // the traffic of peers and upstreams; Run starts it
+	sampleMu          sync.Mutex           // serializes downstream samples with each other and teardown; taken before mu
+	peerSamples       map[int64]peerSample // replaced under mu, immutable once published
 
 	transferRuns sync.WaitGroup // transfer probes and speed tests in flight; Run waits for them
 
@@ -96,9 +108,10 @@ type Daemon struct {
 
 	mu             sync.Mutex
 	cfg            *config.Config
-	down           *tunnel.Device
+	down           downstreamDevice
 	ups            []*Upstream
 	assignments    map[netip.Addr]string      // peer address → upstream name
+	exitRights     map[netip.Addr][]string    // rights under which this peer could have acquired routes or pins
 	unroutePending map[netip.Addr]bool        // cleanup must finish before routing this address again
 	devicePeers    map[awgconf.Key]store.Peer // added peers, retained until device and route cleanup succeed
 	aliveFailed    map[string]string          // upstream → last SetAlive error; the kernel is stale until it succeeds
@@ -113,6 +126,8 @@ type Daemon struct {
 	wake           chan struct{}              // nudges Run to reprobe and reconcile now
 	ready          chan struct{}              // closed after the first reconcile
 	rounds         chan struct{}              // one pending token once a round has finished since Rounds was last read
+
+	appliedClientMTU int // downstream-only limit until setup, then the last successful dataplane MTU
 
 	transfers         map[*Upstream]*transferState // throughput health while health.transfer is set
 	speeds            map[*Upstream]*speedState    // speed tests while health.speed is set
@@ -142,8 +157,10 @@ func New(d Deps) *Daemon {
 		version: d.Version, cfg: d.Config, id: d.Identity, store: d.Store, dp: d.Dataplane, newTUN: d.NewTUN,
 		probe: d.Probe, probeDNS: d.ProbeDNS, transfer: d.Transfer, upload: d.Upload, runProxy: runProxy, log: d.Log,
 		interfaceCounters: d.Counters, hostReader: d.Host,
+		appliedClientMTU: mtu.Client(d.Identity.Params.S4, nil),
 
 		assignments:     map[netip.Addr]string{},
+		exitRights:      map[netip.Addr][]string{},
 		unroutePending:  map[netip.Addr]bool{},
 		devicePeers:     map[awgconf.Key]store.Peer{},
 		aliveFailed:     map[string]string{},
@@ -166,14 +183,16 @@ func New(d Deps) *Daemon {
 	}
 }
 
-// ClientMTU is what every issued client config carries.
+// ClientMTU is what the daemon writes into client configs. If a reload only
+// opens some providers, it advertises their MTU once that set is applied.
+// A failed dataplane update leaves the previous MTU in effect until a retry.
 func (d *Daemon) ClientMTU() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.clientMTU()
+	return d.appliedClientMTU
 }
 
-func (d *Daemon) clientMTU() int {
+func (d *Daemon) desiredClientMTU() int {
 	var ups []mtu.Upstream
 	for _, u := range d.ups {
 		ups = append(ups, u.MTULimit())
@@ -322,9 +341,11 @@ func (d *Daemon) setup(ups []*Upstream, noKey map[string]error) error {
 	metricsAddr, _ := netip.ParseAddrPort(d.cfg.Metrics.Listen) // validated by config; zero when unset
 	// Set before Setup: a failed Setup may have changed the host too.
 	d.dpSetUp = true
-	if err := d.dp.Setup(dataplane.Interface{Name: d.down.Name(), Addr: Gateway(d.cfg)}, d.interfaces(), d.clientMTU(), metricsAddr); err != nil {
+	clientMTU := d.desiredClientMTU()
+	if err := d.dp.Setup(dataplane.Interface{Name: d.down.Name(), Addr: Gateway(d.cfg)}, d.interfaces(), clientMTU, metricsAddr); err != nil {
 		return fmt.Errorf("dataplane setup: %w", err)
 	}
+	d.appliedClientMTU = clientMTU
 	return nil
 }
 
@@ -389,6 +410,8 @@ func (d *Daemon) stop() {
 // teardown is stop's part under d.mu. It returns the upstreams' links,
 // which the caller closes without d.mu.
 func (d *Daemon) teardown() []link {
+	d.sampleMu.Lock()
+	defer d.sampleMu.Unlock()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.stopped = true
@@ -406,6 +429,7 @@ func (d *Daemon) teardown() []link {
 	}
 	if d.down != nil {
 		d.down.Close()
+		d.peerSamples = nil
 	}
 	// Closing downstream also stops ingress if disabling it failed. Retry
 	// cleanup before upstream TUNs disappear, while ownership is still known.
@@ -606,7 +630,7 @@ func (d *Daemon) Reload(ctx context.Context, cfg *config.Config) error {
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.log.Info("configuration reloaded", "upstreams", len(d.ups), "client_mtu", d.clientMTU())
+	d.log.Info("configuration reloaded", "upstreams", len(d.ups), "client_mtu", d.appliedClientMTU)
 	select {
 	case d.wake <- struct{}{}:
 	default:
@@ -803,11 +827,13 @@ func (d *Daemon) activate() []error {
 	fresh := d.dpStale
 	if fresh {
 		key := failure{"dataplane", ""}
-		if err := d.dp.SetUpstreams(d.interfaces(), d.clientMTU()); err != nil {
+		clientMTU := d.desiredClientMTU()
+		if err := d.dp.SetUpstreams(d.interfaces(), clientMTU); err != nil {
 			d.fail(key, "dataplane upstreams not applied, new upstreams stay down and will be retried every health round", err)
 			d.mu.Unlock()
 			return []error{fmt.Errorf("dataplane: %w", err)}
 		}
+		d.appliedClientMTU = clientMTU
 		if _, failed := d.failures[key]; failed {
 			d.log.Info("dataplane upstreams applied")
 			delete(d.failures, key)
@@ -1283,24 +1309,34 @@ func (d *Daemon) reconcile() error {
 	return errors.Join(errs...)
 }
 
+// exitsWithdrawn reports whether the new rights exclude a previously allowed
+// exit. An empty list grants every exit; list order has no policy meaning.
+func exitsWithdrawn(previous, exits []string) bool {
+	if len(exits) == 0 {
+		return false
+	}
+	return len(previous) == 0 || slices.ContainsFunc(previous, func(name string) bool {
+		return !policy.Allows(exits, name)
+	})
+}
+
 // route moves p to the upstream its route selects among the exits its user
 // may use, or blocks it when there is none.
 func (d *Daemon) route(p store.Peer, exits []string) error {
-	if d.unroutePending[p.IP] {
-		if err := d.unroute(p.IP); err != nil {
-			return err
-		}
-	}
+	// A healthy exit can still carry pinned flows after the assignment moved.
+	// Revoke before selecting a replacement so a failed route cannot expose
+	// either the previous assignment or its pins.
 	current := d.assignments[p.IP]
-	if current != "" && d.subscriptionBlockByName(current, time.Now()) != RoutingAllowed {
-		// Revoke access before trying the replacement, so a failed Route
-		// cannot leave new flows using the excluded upstream.
+	previous, routed := d.exitRights[p.IP]
+	withdrawn := routed && exitsWithdrawn(previous, exits)
+	expired := current != "" && d.subscriptionBlockByName(current, time.Now()) != RoutingAllowed
+	if d.unroutePending[p.IP] || withdrawn || expired {
 		if err := d.unroute(p.IP); err != nil {
 			return err
 		}
-		current = ""
 	}
 	want, ok := policy.Select(p.Route.Tiers(), policy.Exits(d.candidates(), exits), current)
+	current = d.assignments[p.IP]
 	switch {
 	case !ok && current != "":
 		if err := d.unroute(p.IP); err != nil {
@@ -1313,6 +1349,9 @@ func (d *Daemon) route(p store.Peer, exits []string) error {
 	case want == current:
 		return nil
 	}
+	// Route may install a rule before a later step fails. Track the rights
+	// even for that partial state.
+	d.exitRights[p.IP] = exits
 	if err := d.dp.Route(p.IP, d.interfaceOf(want)); err != nil {
 		return err
 	}
@@ -1330,6 +1369,7 @@ func (d *Daemon) unroute(ip netip.Addr) error {
 		return err
 	}
 	delete(d.unroutePending, ip)
+	delete(d.exitRights, ip)
 	delete(d.assignments, ip)
 	return nil
 }
@@ -1410,48 +1450,58 @@ type Status struct {
 	Peers     []PeerStatus
 }
 
-func (d *Daemon) Status() Status {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	now := time.Now()
-	var st Status
-	handshakes := d.downstreamHandshakes()
-	routed, active := map[string]int{}, map[string]int{}
-	for key, p := range d.devicePeers {
-		ps := PeerStatus{ID: p.ID, User: p.User, Device: p.Device, Address: p.IP, Upstream: d.assignments[p.IP], LastHandshake: handshakes[key]}
-		st.Peers = append(st.Peers, ps)
-		if ps.Upstream == "" {
+// peerStatuses joins the last device sample with the current identities and
+// routes under d.mu. Each caller owns its slice.
+func (d *Daemon) peerStatuses() []PeerStatus {
+	if len(d.devicePeers) == 0 {
+		return nil
+	}
+	peers := make([]PeerStatus, 0, len(d.devicePeers))
+	for _, p := range d.devicePeers {
+		peers = append(peers, PeerStatus{ID: p.ID, User: p.User, Device: p.Device, Address: p.IP, Upstream: d.assignments[p.IP], LastHandshake: d.peerSamples[p.ID].handshake})
+	}
+	return peers
+}
+
+type clientCount struct{ routed, active int }
+
+func routedClients(peers []PeerStatus, now time.Time) map[string]clientCount {
+	counts := make(map[string]clientCount)
+	for _, p := range peers {
+		if p.Upstream == "" {
 			continue
 		}
-		routed[ps.Upstream]++
-		if now.Sub(ps.LastHandshake) < ActiveWindow {
-			active[ps.Upstream]++
+		c := counts[p.Upstream]
+		c.routed++
+		if now.Sub(p.LastHandshake) < ActiveWindow {
+			c.active++
 		}
+		counts[p.Upstream] = c
 	}
-	slices.SortFunc(st.Peers, func(a, b PeerStatus) int {
-		return cmp.Or(strings.Compare(a.User, b.User), strings.Compare(a.Device, b.Device))
-	})
+	return counts
+}
+
+func (d *Daemon) Status() Status {
+	d.mu.Lock()
+	now := time.Now()
+	st := Status{Peers: d.peerStatuses()}
 	for _, u := range d.ups {
 		s := UpstreamStatus{Name: u.Name, Kind: u.Kind, Geo: u.Geo, Provider: u.Provider, ExpiresAt: d.subscriptionExpiry(u.Upstream), RoutingBlock: d.subscriptionBlock(u.Upstream, now), Interface: u.InterfaceName(), State: u.Tracker.State(), Degraded: d.degraded(u),
-			Latency: u.Tracker.Latency(), Routed: routed[u.Name], Active: active[u.Name], Speed: d.speedOf(u), Incidents: d.openKinds(u.Name)}
+			Latency: u.Tracker.Latency(), Speed: d.speedOf(u), Incidents: d.openKinds(u.Name)}
 		if peer := u.link.Stats().Peer; peer != nil {
 			s.LastHandshake = peer.LastHandshake
 		}
 		st.Upstreams = append(st.Upstreams, s)
 	}
-	return st
-}
+	d.mu.Unlock()
 
-// downstreamHandshakes maps each client key to its last handshake; callers hold d.mu.
-func (d *Daemon) downstreamHandshakes() map[awgconf.Key]time.Time {
-	out := map[awgconf.Key]time.Time{}
-	if d.down == nil {
-		return out
+	counts := routedClients(st.Peers, now)
+	for i, u := range st.Upstreams {
+		c := counts[u.Name]
+		st.Upstreams[i].Routed, st.Upstreams[i].Active = c.routed, c.active
 	}
-	if peers, err := d.down.Peers(); err == nil {
-		for _, p := range peers {
-			out[p.PublicKey] = p.LastHandshake
-		}
-	}
-	return out
+	slices.SortFunc(st.Peers, func(a, b PeerStatus) int {
+		return cmp.Or(strings.Compare(a.User, b.User), strings.Compare(a.Device, b.Device))
+	})
+	return st
 }

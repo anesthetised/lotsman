@@ -32,7 +32,7 @@ type Deps struct {
 // New is the panel's HTTP handler.
 func New(d Deps) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle(apiPrefix+"/", newAPI(Scopes, d.Auth, d.Daemon, d.Log))
+	mux.Handle(apiPrefix+"/", newAPI(Scopes, d.Auth, d.Daemon, d.Log.With("socket", d.Config.Socket)))
 	mux.HandleFunc("POST "+outlineUsagePath, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if err := d.Auth.Operator(r); err != nil {

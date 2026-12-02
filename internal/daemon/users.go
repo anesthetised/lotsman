@@ -80,7 +80,7 @@ func (d *Daemon) RemoveUser(name string) error {
 func (d *Daemon) PeerConfig(p store.Peer) string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return ClientConfig(d.cfg, d.id, p, d.clientMTU()).String()
+	return ClientConfig(d.cfg, d.id, p, d.appliedClientMTU).String()
 }
 
 // MaxDevices is users.max_devices of the running config.
@@ -111,3 +111,6 @@ func (d *Daemon) apply(what string) {
 		d.log.Error("reconcile after "+what, "err", err)
 	}
 }
+
+// ApplyDeviceChanges reconciles a committed self-service device change.
+func (d *Daemon) ApplyDeviceChanges() { d.apply("changing an account's devices") }

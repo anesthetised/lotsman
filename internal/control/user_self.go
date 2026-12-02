@@ -29,8 +29,8 @@ const (
 )
 
 // userSelfService is what a user does on their own page. The panel resolves
-// the link and names the user in the Lotsman-User header; the daemon trusts
-// it, as only the panel can reach the socket. Another user's peer is
+// the link and forwards its immutable account generation. The daemon looks
+// up that account in its own store. Another user's peer is
 // NotFound rather than PermissionDenied, so its existence is not confirmed.
 type userSelfService struct {
 	src  Source
@@ -48,11 +48,11 @@ func newUserSelfService(src Source) *userSelfService {
 // ResolveLink is the panel's: it turns a link's token into its user. The
 // error never repeats the token.
 func (s *userSelfService) ResolveLink(_ context.Context, req *lotsmanv1.ResolveLinkRequest) (*lotsmanv1.ResolveLinkResponse, error) {
-	user, err := s.src.Store().ResolveLink(req.GetToken())
+	user, err := s.src.Store().ResolveAccount(req.GetToken())
 	if err != nil {
 		return nil, notFound(err, "unknown or revoked link")
 	}
-	return &lotsmanv1.ResolveLinkResponse{User: user}, nil
+	return &lotsmanv1.ResolveLinkResponse{User: user.Name, Account: user.Generation}, nil
 }
 
 func (s *userSelfService) Get(ctx context.Context, _ *lotsmanv1.GetSelfRequest) (*lotsmanv1.User, error) {
@@ -60,13 +60,9 @@ func (s *userSelfService) Get(ctx context.Context, _ *lotsmanv1.GetSelfRequest) 
 	if err != nil {
 		return nil, err
 	}
-	peers, err := s.src.Store().UserPeers(u.Name)
-	if err != nil {
-		return nil, internal(err)
-	}
-	m := userMessage(u, peers)
+	m := userMessage(u.User, u.peers)
 	for _, d := range m.Devices {
-		hideProviders(u, d.Route)
+		hideProviders(u.User, d.Route)
 	}
 	return m, nil
 }
@@ -74,17 +70,17 @@ func (s *userSelfService) Get(ctx context.Context, _ *lotsmanv1.GetSelfRequest) 
 // Watch is StatusService.Watch narrowed to the user; see userSnapshot. It
 // ends when the user is removed, and follows changes to their rights.
 func (s *userSelfService) Watch(ctx context.Context, req *lotsmanv1.WatchStatusRequest, stream lotsmanv1connect.UserSelfServiceWatchServerStream) error {
-	u, err := s.actingUser(ctx)
-	if err != nil {
+	// Reject an invalid account before waiting for the daemon to be ready.
+	if _, err := s.actingUser(ctx); err != nil {
 		return err
 	}
 	next := func() (*lotsmanv1.StatusSnapshot, error) {
 		st, tr := s.src.Status(), s.src.Traffic()
-		u, err := s.src.Store().User(u.Name)
+		u, err := s.actingUser(ctx)
 		if err != nil {
-			return nil, unauthenticated(err)
+			return nil, err
 		}
-		return userSnapshot(s.now(), s.src.ClientMTU(), st, tr, u), nil
+		return userSnapshot(s.now(), s.src.ClientMTU(), u.ownStatus(st), tr, u.User), nil
 	}
 	return streamSnapshots(ctx, req, s.src.Ready(), next, stream.Send)
 }
@@ -106,7 +102,7 @@ func (s *userSelfService) UpstreamHistory(ctx context.Context, req *lotsmanv1.Hi
 		return nil, err
 	}
 	res, err := s.src.UpstreamHistory(req.GetName(), r)
-	if err == nil && !userUpstreams(s.src.Status(), u)[req.GetName()] {
+	if err == nil && !userUpstreams(u.ownStatus(s.src.Status()), u.User)[req.GetName()] {
 		err = store.ErrNotFound
 	}
 	out, err := historyResponse(res, err)
@@ -135,11 +131,8 @@ func (s *userSelfService) PeerHistory(ctx context.Context, req *lotsmanv1.Histor
 		return nil, connect.NewError(connect.CodeNotFound, "no such peer")
 	}
 	res, err := s.src.PeerHistory(id, r)
-	if err == nil {
-		var p store.Peer
-		if p, err = s.src.Store().PeerByID(id); err == nil && p.User != u.Name {
-			err = store.ErrNotFound
-		}
+	if err == nil && !slices.ContainsFunc(u.peers, func(p store.Peer) bool { return p.ID == id }) {
+		err = store.ErrNotFound
 	}
 	return historyResponse(res, err)
 }
@@ -149,6 +142,8 @@ func (s *userSelfService) PeerHistory(ctx context.Context, req *lotsmanv1.Histor
 // the default route and naming one is refused. The operator's AddDevice
 // has neither limit.
 func (s *userSelfService) AddDevice(ctx context.Context, req *lotsmanv1.AddSelfDeviceRequest) (*lotsmanv1.DeviceConfig, error) {
+	s.addMu.Lock()
+	defer s.addMu.Unlock()
 	u, err := s.actingUser(ctx)
 	if err != nil {
 		return nil, err
@@ -159,41 +154,36 @@ func (s *userSelfService) AddDevice(ctx context.Context, req *lotsmanv1.AddSelfD
 	}
 	route := policy.DefaultRoute()
 	if m := req.GetRoute(); m != nil {
-		if err := checkRoute(u, m); err != nil {
+		if err := checkRoute(u.User, m); err != nil {
 			return nil, err
 		}
 		if route, err = validRoute(s.src, u.Rights, m); err != nil {
 			return nil, err
 		}
 	}
-	s.addMu.Lock()
-	defer s.addMu.Unlock()
-	peers, err := s.src.Store().UserPeers(u.Name)
-	if err != nil {
-		return nil, internal(err)
-	}
-	if slices.ContainsFunc(peers, func(p store.Peer) bool { return p.Device == device }) {
+	if _, exists := u.device(device); exists {
 		return nil, addError(store.ErrExists, u.Name, device)
 	}
 	limit := s.src.MaxDevices()
 	if limit == 0 {
 		return nil, connect.NewError(connect.CodePermissionDenied, "adding devices is turned off; ask the operator")
 	}
-	if len(peers) >= limit {
+	if len(u.peers) >= limit {
 		return nil, limitError("at most "+strconv.Itoa(limit)+" devices; remove one first or ask the operator",
 			&lotsmanv1.SelfServiceLimit{Reason: lotsmanv1.SelfServiceLimit_REASON_MAX_DEVICES, MaxDevices: uint32(limit)})
 	}
-	if now := s.now(); !s.adds.Allow(u.Name, now) {
+	if now := s.now(); !s.adds.Allow(u.generation, now) {
 		return nil, limitError("too many devices added lately; try again in a few minutes",
-			&lotsmanv1.SelfServiceLimit{Reason: lotsmanv1.SelfServiceLimit_REASON_RATE_LIMITED, RetryAfter: durationpb.New(s.adds.Wait(u.Name, now))})
+			&lotsmanv1.SelfServiceLimit{Reason: lotsmanv1.SelfServiceLimit_REASON_RATE_LIMITED, RetryAfter: durationpb.New(s.adds.Wait(u.generation, now))})
 	}
-	p, err := s.src.AddPeer(u.Name, device, route, false)
+	p, err := s.src.Store().AddAccountPeer(store.LinkAccount{Name: u.Name, Generation: u.generation}, device, route, s.src.Subnet())
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, unauthenticated(err) // removed meanwhile
 	}
 	if err != nil {
 		return nil, addError(err, u.Name, device)
 	}
+	s.src.ApplyDeviceChanges()
 	return deviceConfig(s.src, p), nil
 }
 
@@ -204,13 +194,22 @@ func (s *userSelfService) SetRoute(ctx context.Context, req *lotsmanv1.SetSelfRo
 	if err != nil {
 		return nil, err
 	}
-	if err := checkRoute(u, req.GetRoute()); err != nil {
+	if err := checkRoute(u.User, req.GetRoute()); err != nil {
 		return nil, err
 	}
-	p, err := setRoute(s.src, u, req.GetDevice(), req.GetRoute())
+	route, err := validRoute(s.src, u.Rights, req.GetRoute())
 	if err != nil {
 		return nil, err
 	}
+	p, ok := u.device(req.GetDevice())
+	if !ok {
+		return nil, notFound(store.ErrNotFound, "no such device")
+	}
+	p, err = s.src.Store().SetPeerRoute(p, route)
+	if err != nil {
+		return nil, notFound(err, "no such device")
+	}
+	s.src.ApplyDeviceChanges()
 	return deviceMessage(p), nil
 }
 
@@ -234,9 +233,14 @@ func (s *userSelfService) RemoveDevice(ctx context.Context, req *lotsmanv1.Remov
 	if req.GetDevice() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "device is required")
 	}
-	if err := s.src.RemovePeer(u.Name, req.GetDevice()); err != nil {
+	p, ok := u.device(req.GetDevice())
+	if !ok {
+		return nil, notFound(store.ErrNotFound, "no such device")
+	}
+	if err := s.src.Store().DeletePeerByID(p.ID); err != nil {
 		return nil, notFound(err, "no such device")
 	}
+	s.src.ApplyDeviceChanges()
 	return &lotsmanv1.RemoveDeviceResponse{}, nil
 }
 
@@ -245,31 +249,59 @@ func (s *userSelfService) GetConfig(ctx context.Context, req *lotsmanv1.GetConfi
 	if err != nil {
 		return nil, err
 	}
-	p, err := peerByID(s.src.Store(), req.GetPeerId())
-	if err == nil && p.User != u.Name {
-		err = notFound(store.ErrNotFound, "no such peer") // the same answer as for no peer at all
+	for _, p := range u.peers {
+		if PeerID(p.ID) == req.GetPeerId() {
+			return deviceConfig(s.src, p), nil
+		}
 	}
-	if err != nil {
-		return nil, err
-	}
-	return deviceConfig(s.src, p), nil
+	return nil, notFound(store.ErrNotFound, "no such peer")
 }
 
-// actingUser is the user the panel named in the Lotsman-User header. A
-// call without exactly one, or naming nobody, is Unauthenticated.
-func (s *userSelfService) actingUser(ctx context.Context) (store.User, error) {
-	var names []string
+type linkedUser struct {
+	store.User
+	generation string
+	peers      []store.Peer
+}
+
+func (u linkedUser) device(name string) (store.Peer, bool) {
+	for _, p := range u.peers {
+		if p.Device == name {
+			return p, true
+		}
+	}
+	return store.Peer{}, false
+}
+
+// A daemon status may still reflect an earlier reconciliation. Only peer
+// IDs read for this account are eligible, even if a name has been reused.
+func (u linkedUser) ownStatus(st daemon.Status) daemon.Status {
+	ids := make(map[int64]bool, len(u.peers))
+	for _, p := range u.peers {
+		ids[p.ID] = true
+	}
+	var peers []daemon.PeerStatus
+	for _, p := range st.Peers {
+		if ids[p.ID] {
+			peers = append(peers, p)
+		}
+	}
+	st.Peers = peers
+	return st
+}
+
+func (s *userSelfService) actingUser(ctx context.Context) (linkedUser, error) {
+	var generations []string
 	if info, ok := connect.CallInfoForServerContext(ctx); ok {
-		names = info.RequestHeader().Values(UserHeader)
+		generations = info.RequestHeader().Values(AccountHeader)
 	}
-	if len(names) != 1 || names[0] == "" {
-		return store.User{}, connect.NewError(connect.CodeUnauthenticated, "no user")
+	if len(generations) != 1 || generations[0] == "" {
+		return linkedUser{}, connect.NewError(connect.CodeUnauthenticated, "no account")
 	}
-	u, err := s.src.Store().User(names[0])
+	u, peers, err := s.src.Store().AccountDevices(generations[0])
 	if err != nil {
-		return store.User{}, unauthenticated(err)
+		return linkedUser{}, unauthenticated(err)
 	}
-	return u, nil
+	return linkedUser{User: u, generation: generations[0], peers: peers}, nil
 }
 
 // unauthenticated maps a user that does not exist (any more) to

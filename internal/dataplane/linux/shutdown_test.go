@@ -48,7 +48,8 @@ func TestTeardownStopsIngressPackets(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			checkPeerPacketsTo(t, "198.51.100.1", true)
+			// The firewall already blocks unrouted peers on a partial setup.
+			checkPeerPacketsTo(t, "198.51.100.1", startup == "complete")
 			if err := d.Teardown(); err != nil {
 				t.Fatal(err)
 			}
@@ -127,5 +128,26 @@ func TestTeardownAfterDownstreamRemoved(t *testing.T) {
 	}
 	if got := routingState(t); !reflect.DeepEqual(got, foreign) {
 		t.Errorf("routing resources survived downstream close: %v", got)
+	}
+}
+
+func TestTeardownKeepsInputFirewallWhenUpstreamStaysUp(t *testing.T) {
+	d := packetNetwork(t)
+	before := packetCommand(t, "nft", "list", "table", "inet", nftTable)
+	stopErr := errors.New("injected upstream disable failure")
+	err := d.teardown(func(link netlink.Link) error {
+		if link.Attrs().Name == "lm-up-a" {
+			return stopErr
+		}
+		return netlink.LinkSetDown(link)
+	})
+	if !errors.Is(err, stopErr) {
+		t.Fatalf("teardown = %v, want upstream disable failure", err)
+	}
+	if got := packetCommand(t, "nft", "list", "table", "inet", nftTable); got != before {
+		t.Error("failed upstream disable changed input protection")
+	}
+	if err := d.Teardown(); err != nil {
+		t.Fatal(err)
 	}
 }

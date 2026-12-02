@@ -42,7 +42,7 @@ func (fakeSource) Ready() <-chan struct{} {
 }
 func (fakeSource) ClientMTU() int                                        { return 1280 }
 func (fakeSource) ApplyOutlineUsage(map[string]store.OutlineUsage) error { return nil }
-func (fakeSource) Subnet() netip.Prefix                                  { return netip.Prefix{} }
+func (fakeSource) Subnet() netip.Prefix                                  { return controltest.Subnet }
 func (fakeSource) PeerRoutes() map[netip.Addr]daemon.PeerRoute           { return nil }
 func (fakeSource) Status() daemon.Status {
 	return daemon.Status{Upstreams: []daemon.UpstreamStatus{{Name: "nl", Kind: "awg"}}}

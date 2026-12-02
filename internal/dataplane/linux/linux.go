@@ -6,11 +6,13 @@
 // route over that upstream's TUN. A peer is sent through an upstream by an
 // "ip rule from <peer>/32 lookup <table>". An nftables table masquerades what
 // leaves through an upstream, clamps TCP MSS to the route MTU, and drops any
-// forwarded packet from the downstream interface unless its peer is authorized
-// and it is going into an upstream. Authorization is revoked before route
-// cleanup, so connected routes in main and stale policy rules cannot bypass it.
+// forwarded packet from the downstream interface unless the peer and outgoing
+// upstream are authorized together. Replies require the same pair. Revoking
+// access before route cleanup also blocks connected routes and stale rules.
 // It also drops what clients send to the host itself, except a ping to the
-// gateway, the metrics endpoint and replies to what the host opened.
+// gateway, the metrics endpoint and replies to what the host opened. From
+// upstream interfaces it admits only replies to host-initiated traffic and
+// related control errors.
 //
 // Lotsman shares the host's rule and route space with other software, so it
 // only touches what it can prove it created: a rule of exactly the shape it
@@ -23,6 +25,7 @@ package linux
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -55,23 +58,24 @@ const (
 
 type Dataplane struct {
 	down    string
-	gateway netip.Addr          // of the installed firewall, for Verify; invalid while none is installed
-	metrics netip.AddrPort      // of the installed firewall, for Verify
-	tables  map[string]int      // upstream interface → routing table
-	alive   map[string]bool     // upstream interface → flows may stay pinned to it
-	allowed map[netip.Addr]bool // peers admitted by the firewall, independent of routes
+	links   map[string]netlink.Link        // configured links with their kernel indices, for safe link-down
+	gateway netip.Addr                     // of the installed firewall, for Verify; invalid while none is installed
+	metrics netip.AddrPort                 // of the installed firewall, for Verify
+	tables  map[string]int                 // upstream interface → routing table
+	alive   map[string]bool                // upstream interface → flows may stay pinned to it
+	allowed map[netip.Addr]map[string]bool // authorized peer and upstream interface pairs
 }
 
 func New() *Dataplane {
-	return &Dataplane{tables: map[string]int{}, alive: map[string]bool{}}
+	return &Dataplane{links: map[string]netlink.Link{}, tables: map[string]int{}, alive: map[string]bool{}}
 }
 
 func (d *Dataplane) Setup(down dataplane.Interface, ups []dataplane.Interface, mtu int, metrics netip.AddrPort) error {
 	if err := sysctl("net/ipv4/ip_forward", "1"); err != nil {
 		return err
 	}
-	d.down = down.Name // retained even if configuring the link only partly succeeds
-	if err := configureLink(down, mtu); err != nil {
+	d.down = down.Name
+	if err := d.configureLink(down, mtu); err != nil {
 		return err
 	}
 	d.tables = map[string]int{}
@@ -79,12 +83,13 @@ func (d *Dataplane) Setup(down dataplane.Interface, ups []dataplane.Interface, m
 	if err := removeLeftovers(); err != nil {
 		return err
 	}
-	for _, up := range ups {
-		if err := d.addUpstream(up); err != nil {
-			return err
-		}
+	if err := d.allocateTables(ups); err != nil {
+		return err
 	}
-	return d.installFirewall(down.Name, down.Addr.Addr(), ups, metrics)
+	if err := d.installFirewall(down.Name, down.Addr.Addr(), ups, metrics); err != nil {
+		return err
+	}
+	return d.configureUpstreams(ups)
 }
 
 func (d *Dataplane) SetUpstreams(ups []dataplane.Interface, mtu int) error {
@@ -92,17 +97,12 @@ func (d *Dataplane) SetUpstreams(ups []dataplane.Interface, mtu int) error {
 	if err != nil {
 		return err
 	}
-	if err := netlink.LinkSetMTU(link, mtu); err != nil {
-		return fmt.Errorf("mtu on %s: %w", d.down, err)
+	if err := d.allocateTables(ups); err != nil {
+		return err
 	}
 	keep := map[string]bool{}
 	for _, up := range ups {
 		keep[up.Name] = true
-		// Re-applied even for known names: the interface may have been
-		// recreated, which loses its address and the route that pointed at it.
-		if err := d.addUpstream(up); err != nil {
-			return err
-		}
 	}
 	for name := range d.tables {
 		if !keep[name] {
@@ -111,24 +111,50 @@ func (d *Dataplane) SetUpstreams(ups []dataplane.Interface, mtu int) error {
 			}
 		}
 	}
-	return d.setUpstreamSets(ups)
-}
-
-// addUpstream gives the interface an address, a routing table with a default
-// route over it, and a rule for probes bound to its address and interface. It
-// is idempotent and keeps the table of an interface it already knows.
-func (d *Dataplane) addUpstream(up dataplane.Interface) error {
-	if err := configureLink(up, 0); err != nil {
+	if err := d.setUpstreamSets(ups); err != nil {
 		return err
 	}
-	table, known := d.tables[up.Name]
-	if !known {
-		var err error
-		if table, err = d.allocateTable(); err != nil {
+	if err := d.configureUpstreams(ups); err != nil {
+		return err
+	}
+	// The daemon keeps advertising the previous MTU if an update fails.
+	// Change the downstream MTU only once the upstream set is installed.
+	if err := netlink.LinkSetMTU(link, mtu); err != nil {
+		return fmt.Errorf("mtu on %s: %w", d.down, err)
+	}
+	return nil
+}
+
+// Reserve the marks so the firewall can protect every incoming interface
+// before configureUpstreams brings even the first one up.
+func (d *Dataplane) allocateTables(ups []dataplane.Interface) error {
+	for _, up := range ups {
+		if _, ok := d.tables[up.Name]; ok {
+			continue
+		}
+		table, err := d.allocateTable()
+		if err != nil {
 			return fmt.Errorf("table for %s: %w", up.Name, err)
 		}
 		d.tables[up.Name] = table
 	}
+	return nil
+}
+
+func (d *Dataplane) configureUpstreams(ups []dataplane.Interface) error {
+	for _, up := range ups {
+		// Reapply even for known names: recreating a link loses its address and route.
+		if err := d.configureLink(up, 0); err != nil {
+			return err
+		}
+		if err := configureProbeRouting(up, d.tables[up.Name]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func configureProbeRouting(up dataplane.Interface, table int) error {
 	link, err := netlink.LinkByName(up.Name)
 	if err != nil {
 		return err
@@ -173,6 +199,12 @@ func (d *Dataplane) removeUpstream(name string) error {
 	if err != nil {
 		return err
 	}
+	if err := d.disableLink(name, netlink.LinkSetDown); err != nil {
+		return err
+	}
+	if err := d.revokeExit(name, nil); err != nil {
+		return err
+	}
 	for _, r := range rules {
 		if r.Table == table {
 			if err := netlink.RuleDel(&r); err != nil {
@@ -184,6 +216,7 @@ func (d *Dataplane) removeUpstream(name string) error {
 		return err
 	}
 	// Forgotten only once clean, so a failed removal is retried by the next reload.
+	delete(d.links, name)
 	delete(d.tables, name)
 	delete(d.alive, name)
 	return nil
@@ -452,6 +485,10 @@ func flushTable(table int) error {
 }
 
 func (d *Dataplane) Route(peer netip.Addr, upstream string) error {
+	return d.route(peer, upstream, netlink.RuleDel)
+}
+
+func (d *Dataplane) route(peer netip.Addr, upstream string, deleteRule func(*netlink.Rule) error) error {
 	table, ok := d.tables[upstream]
 	if !ok {
 		return fmt.Errorf("unknown upstream %q", upstream)
@@ -460,36 +497,45 @@ func (d *Dataplane) Route(peer netip.Addr, upstream string) error {
 	if err != nil {
 		return err
 	}
+	allowed := map[string]bool{upstream: true}
+	currentInstalled := false
 	var old []netlink.Rule
 	for _, r := range rules {
 		switch {
 		case r.Priority == peerRulePriority && r.Table == table:
-			return d.authorize(peer, true)
+			currentInstalled = true
 		case r.Priority == peerRulePriority:
 			old = append(old, r)
 		case r.Priority == pinRulePriority && r.Table == table:
 			// Flows pinned to the upstream we are moving back to no longer need a pin.
-			if err := netlink.RuleDel(&r); err != nil {
+			if err := deleteRule(&r); err != nil {
 				return fmt.Errorf("remove pin for %s: %w", peer, err)
+			}
+		case r.Priority == pinRulePriority:
+			if name := interfaceOfTable(d.tables, r.Table); d.alive[name] {
+				allowed[name] = true
 			}
 		}
 	}
 	for _, r := range old {
-		if d.alive[interfaceOfTable(d.tables, r.Table)] {
+		if name := interfaceOfTable(d.tables, r.Table); d.alive[name] {
 			if err := addPinRule(peer, r.Table); err != nil {
 				return err
 			}
+			allowed[name] = true
 		}
 	}
-	if err := addRule(peer, table, peerRulePriority); err != nil {
-		return err
+	if !currentInstalled {
+		if err := addRule(peer, table, peerRulePriority); err != nil {
+			return err
+		}
 	}
 	for _, r := range old {
-		if err := netlink.RuleDel(&r); err != nil {
+		if err := deleteRule(&r); err != nil {
 			return fmt.Errorf("remove old rule for %s: %w", peer, err)
 		}
 	}
-	return d.authorize(peer, true)
+	return d.authorize(peer, allowed)
 }
 
 func (d *Dataplane) Unroute(peer netip.Addr) error {
@@ -499,7 +545,7 @@ func (d *Dataplane) Unroute(peer netip.Addr) error {
 func (d *Dataplane) unroute(peer netip.Addr, deleteRule func(*netlink.Rule) error) error {
 	// Revoke before touching routes: even a failed cleanup must not leave a
 	// peer authorized by an old policy rule or a connected route in main.
-	if err := d.authorize(peer, false); err != nil {
+	if err := d.authorize(peer, nil); err != nil {
 		return err
 	}
 	rules, err := d.rulesFor(peer)
@@ -514,29 +560,56 @@ func (d *Dataplane) unroute(peer netip.Addr, deleteRule func(*netlink.Rule) erro
 	return nil
 }
 
-func (d *Dataplane) authorize(peer netip.Addr, allowed bool) error {
-	if d.allowed[peer] == allowed {
+// authorize replaces a peer's exit permissions in one firewall transaction.
+// Restrict replies too: established conntrack state outlives routing rules.
+func (d *Dataplane) authorize(peer netip.Addr, allowed map[string]bool) error {
+	previous := d.allowed[peer]
+	if maps.Equal(previous, allowed) {
 		return nil
 	}
 	c := &nftables.Conn{}
 	set := &nftables.Set{Table: &nftables.Table{Family: nftables.TableFamilyINet, Name: nftTable}, Name: peerSetName}
-	elements := []nftables.SetElement{{Key: peer.AsSlice()}}
-	var err error
-	if allowed {
-		err = c.SetAddElements(set, elements)
-	} else {
-		err = c.SetDeleteElements(set, elements)
+	excess := func(from, keep map[string]bool) []nftables.SetElement {
+		var elems []nftables.SetElement
+		for name := range from {
+			if !keep[name] {
+				elems = append(elems, nftables.SetElement{Key: append(peer.AsSlice(), ifname(name)...)})
+			}
+		}
+		return elems
 	}
-	if err == nil {
-		err = c.Flush()
+	if remove := excess(previous, allowed); len(remove) != 0 {
+		if err := c.SetDeleteElements(set, remove); err != nil {
+			return err
+		}
 	}
-	if err != nil {
-		return fmt.Errorf("authorize %s=%v: %w", peer, allowed, err)
+	if add := excess(allowed, previous); len(add) != 0 {
+		if err := c.SetAddElements(set, add); err != nil {
+			return err
+		}
 	}
-	if allowed {
-		d.allowed[peer] = true
-	} else {
+	if err := c.Flush(); err != nil {
+		return fmt.Errorf("authorize exits for %s: %w", peer, err)
+	}
+	if len(allowed) == 0 {
 		delete(d.allowed, peer)
+	} else {
+		d.allowed[peer] = allowed
+	}
+	return nil
+}
+
+// revokeExit removes forwarding permissions left by old pins. A down link
+// may still be a peer's current assignment until the daemon reconciles it.
+func (d *Dataplane) revokeExit(upstream string, keep map[netip.Addr]bool) error {
+	for peer, allowed := range d.allowed {
+		if allowed[upstream] && !keep[peer] {
+			next := maps.Clone(allowed)
+			delete(next, upstream)
+			if err := d.authorize(peer, next); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -552,6 +625,16 @@ func (d *Dataplane) SetAlive(upstream string, alive bool) error {
 	}
 	all, err := d.ownRules()
 	if err != nil {
+		return err
+	}
+	current := map[netip.Addr]bool{}
+	for _, r := range all {
+		if r.Table == table && r.Priority == peerRulePriority {
+			peer, _ := netip.AddrFromSlice(r.Src.IP)
+			current[peer.Unmap()] = true
+		}
+	}
+	if err := d.revokeExit(upstream, current); err != nil {
 		return err
 	}
 	for _, r := range all {
@@ -637,23 +720,23 @@ func (d *Dataplane) Teardown() error {
 }
 
 func (d *Dataplane) teardown(disable func(netlink.Link) error) error {
-	// Stop ingress while routing and firewall protection still exist. The
-	// daemon keeps TUNs open until cleanup finishes so route ownership remains
-	// provable. If disabling fails, leave all protection intact for its retry.
-	if d.down != "" {
-		link, err := netlink.LinkByName(d.down)
-		if err != nil {
-			var missing netlink.LinkNotFoundError
-			if !errors.As(err, &missing) {
-				return fmt.Errorf("find downstream %s: %w", d.down, err)
-			}
-		} else if err := disable(link); err != nil {
-			return fmt.Errorf("disable downstream %s: %w", d.down, err)
-		}
+	// Stop downstream ingress before changing any route, and keep the input
+	// firewall until all configured upstream links are down as well.
+	if err := d.disableLink(d.down, disable); err != nil {
+		return err
 	}
+	// Taking an upstream down can remove its kernel routes. Check for
+	// ambiguous routing ownership while the links are still up.
 	rules, err := d.ownRules()
 	if err != nil {
-		return err // preserve ambiguous rules and their table routes for a retry
+		return err
+	}
+	for name := range d.links {
+		if name != d.down {
+			if err := d.disableLink(name, disable); err != nil {
+				return err
+			}
+		}
 	}
 	for _, r := range rules {
 		if delErr := netlink.RuleDel(&r); delErr != nil {
@@ -670,14 +753,29 @@ func (d *Dataplane) teardown(disable func(netlink.Link) error) error {
 	if flushErr := c.Flush(); flushErr != nil && !errors.Is(flushErr, unix.ENOENT) {
 		err = errors.Join(err, flushErr)
 	}
+	if err == nil {
+		clear(d.links)
+	}
 	return err
 }
 
-func configureLink(iface dataplane.Interface, mtu int) error {
+func (d *Dataplane) disableLink(name string, disable func(netlink.Link) error) error {
+	if link := d.links[name]; link != nil {
+		// Use the original index. The daemon may already have closed this
+		// link, and another interface may now have the same name.
+		if err := disable(link); err != nil && !errors.Is(err, unix.ENODEV) {
+			return fmt.Errorf("disable %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func (d *Dataplane) configureLink(iface dataplane.Interface, mtu int) error {
 	link, err := netlink.LinkByName(iface.Name)
 	if err != nil {
 		return fmt.Errorf("interface %s: %w", iface.Name, err)
 	}
+	d.links[iface.Name] = link // retain even if configuration only partly succeeds
 	addr, err := netlink.ParseAddr(iface.Addr.String())
 	if err != nil {
 		return err
@@ -773,13 +871,14 @@ func (d *Dataplane) installFirewall(down string, gateway netip.Addr, ups []datap
 
 // installTable replaces our table. The new one admits no peer.
 func (d *Dataplane) installTable(c *nftables.Conn, down string, gateway netip.Addr, ups []dataplane.Interface, metrics netip.AddrPort) error {
-	c.DelTable(&nftables.Table{Family: nftables.TableFamilyINet, Name: nftTable})
-	if err := c.Flush(); err != nil && !errors.Is(err, unix.ENOENT) {
-		return fmt.Errorf("remove old nftables table: %w", err)
-	}
-
-	table := c.AddTable(&nftables.Table{Family: nftables.TableFamilyINet, Name: nftTable})
-	peers := &nftables.Set{Table: table, Name: peerSetName, KeyType: nftables.TypeIPAddr}
+	// Replace in one transaction so an existing input chain stays effective
+	// until its replacement is ready. The initial AddTable also covers an absent table.
+	table := &nftables.Table{Family: nftables.TableFamilyINet, Name: nftTable}
+	c.AddTable(table)
+	c.DelTable(table)
+	c.AddTable(table)
+	peers := &nftables.Set{Table: table, Name: peerSetName, Concatenation: true,
+		KeyType: nftables.MustConcatSetType(nftables.TypeIPAddr, nftables.TypeIFName)}
 	if err := c.AddSet(peers, nil); err != nil {
 		return err
 	}
@@ -849,16 +948,18 @@ func (d *Dataplane) installTable(c *nftables.Conn, down string, gateway netip.Ad
 	}
 
 	rule(forward, iifIs(down), oifInUps, tcpSyn, clampMSS)
-	peerInSet := func(offset uint32) []expr.Any {
+	peerInSet := func(offset uint32, upstream expr.MetaKey) []expr.Any {
 		return []expr.Any{
 			&expr.Meta{Key: expr.MetaKeyNFPROTO, Register: 1},
 			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{unix.NFPROTO_IPV4}},
-			&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: offset, Len: 4},
-			&expr.Lookup{SourceRegister: 1, SetName: peers.Name, SetID: peers.ID},
+			// The IPv4 address and interface name occupy adjacent registers.
+			&expr.Payload{DestRegister: unix.NFT_REG32_00, Base: expr.PayloadBaseNetworkHeader, Offset: offset, Len: 4},
+			&expr.Meta{Key: upstream, Register: unix.NFT_REG32_01},
+			&expr.Lookup{SourceRegister: unix.NFT_REG32_00, SetName: peers.Name, SetID: peers.ID},
 		}
 	}
-	rule(forward, iifIs(down), oifInUps, peerInSet(12), accepting)                // IPv4 source
-	rule(forward, iifInUps, oifIs(down), peerInSet(16), ctEstablished, accepting) // IPv4 destination
+	rule(forward, iifIs(down), oifInUps, peerInSet(12, expr.MetaKeyOIFNAME), accepting)                // IPv4 source
+	rule(forward, iifInUps, oifIs(down), peerInSet(16, expr.MetaKeyIIFNAME), ctEstablished, accepting) // IPv4 destination
 	rule(forward, iifIs(down), dropping)
 	rule(forward, iifInUps, dropping)
 	// A first packet from a client is dropped before conntrack confirms it, so
@@ -866,10 +967,18 @@ func (d *Dataplane) installTable(c *nftables.Conn, down string, gateway netip.Ad
 	// clients, ICMP errors included. Cryptokey routing pins each client's source.
 	rule(input, iifIs(down), ctEstablished, accepting)
 	rule(input, iifIs(down), daddrIs(gateway), icmpEchoRequest, accepting)
-	if a := metrics.Addr().Unmap(); a.Is4() { // the tunnel carries only IPv4
+	if a := metrics.Addr().Unmap(); a.Is4() && !a.IsLoopback() {
 		rule(input, iifIs(down), daddrIs(a), tcpDport(metrics.Port()), accepting)
 	}
 	rule(input, iifIs(down), dropping)
+	// Accept replies to gateway traffic, including probe responses and related
+	// ICMP errors. An original-direction packet cannot use an established host
+	// listener connection as an exception.
+	rule(input, iifInUps, ctEstablished, []expr.Any{
+		&expr.Ct{Key: expr.CtKeyDIRECTION, Register: 1},
+		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{1}}, // ct direction reply
+	}, accepting)
+	rule(input, iifInUps, dropping)
 	rule(postrouting, oifInUps, []expr.Any{&expr.Masq{}})
 	// iifname lm0 ct mark != 0 meta mark set ct mark
 	rule(restore, iifIs(down), []expr.Any{
@@ -889,7 +998,7 @@ func (d *Dataplane) installTable(c *nftables.Conn, down string, gateway netip.Ad
 	if err := c.Flush(); err != nil {
 		return fmt.Errorf("install nftables rules: %w", err)
 	}
-	d.allowed = map[netip.Addr]bool{}
+	d.allowed = map[netip.Addr]map[string]bool{}
 	d.gateway, d.metrics = gateway, metrics
 	return nil
 }

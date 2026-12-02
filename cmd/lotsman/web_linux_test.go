@@ -38,8 +38,9 @@ import (
 // it in panel processes it starts with LOTSMAN_TEST_OPERATOR=1.
 type everyoneOperator struct{}
 
-func (everyoneOperator) Operator(*http.Request) error       { return nil }
-func (everyoneOperator) User(*http.Request) (string, error) { return "", nil }
+func (everyoneOperator) Operator(*http.Request) error        { return nil }
+func (everyoneOperator) RecheckOperator(*http.Request) error { return nil }
+func (everyoneOperator) User(*http.Request) (string, error)  { return "", nil }
 
 // panelSource is a daemon with one upstream and a minute of history for
 // any name. The test never calls the connection service. Its users are nil
@@ -57,7 +58,7 @@ func (panelSource) Ready() <-chan struct{} {
 }
 func (panelSource) ClientMTU() int                                        { return 1280 }
 func (panelSource) ApplyOutlineUsage(map[string]store.OutlineUsage) error { return nil }
-func (panelSource) Subnet() netip.Prefix                                  { return netip.Prefix{} }
+func (panelSource) Subnet() netip.Prefix                                  { return controltest.Subnet }
 func (panelSource) PeerRoutes() map[netip.Addr]daemon.PeerRoute           { return nil }
 func (p panelSource) Status() daemon.Status {
 	st := daemon.Status{Upstreams: []daemon.UpstreamStatus{{Name: "nl", Kind: "awg", Geo: "NL"}}}
@@ -98,7 +99,7 @@ func systemUser(t *testing.T, name string, flags ...string) *user.User {
 // TestWebPanelSocketAccess runs lotsman web as the install sets it up, the
 // unprivileged lotsman-web user in the lotsman-web group: it reaches the
 // daemon's control socket and streams status through to the browser. The
-// same panel run by a user outside the group cannot reach the socket.
+// same panel run by a different UID cannot use it, even with its group.
 func TestWebPanelSocketAccess(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("needs root: creates users and the control socket")
@@ -106,7 +107,6 @@ func TestWebPanelSocketAccess(t *testing.T) {
 	if _, err := user.LookupGroup(control.Group); err != nil {
 		t.Skipf("needs the %s group, which deploy/Dockerfile.test creates: %v", control.Group, err)
 	}
-	panelUser := systemUser(t, "lotsman-web", "--gid", control.Group)
 	outsider := systemUser(t, "lotsman-outsider", "--user-group")
 
 	dir, err := os.MkdirTemp("", "lw")
@@ -125,18 +125,27 @@ func TestWebPanelSocketAccess(t *testing.T) {
 	go func() { served <- control.Serve(ctx, ln, panelSource{}) }()
 	t.Cleanup(func() { stop(); <-served })
 
+	// Installing the panel after the gateway does not require restarting a
+	// gateway that already had the socket group.
+	panelUser := systemUser(t, control.PanelUser, "--gid", control.Group)
 	for _, tc := range []struct {
 		name    string
 		u       *user.User
+		gid     string
 		reaches bool
 	}{
-		{"lotsman-web", panelUser, true},
-		{"outsider", outsider, false},
+		{"outsider", outsider, outsider.Gid, false},
+		{"same-group", outsider, panelUser.Gid, false},
+		{"lotsman-web", panelUser, panelUser.Gid, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			uid, _ := strconv.Atoi(tc.u.Uid)
-			gid, _ := strconv.Atoi(tc.u.Gid)
-			origin, url, pid := startPanel(t, dir, tc.name, socket, uid, gid)
+			gid, _ := strconv.Atoi(tc.gid)
+			wantLog := ""
+			if !tc.reaches {
+				wantLog = "run the panel as lotsman-web with group lotsman-web"
+			}
+			origin, url, pid := startPanel(t, dir, tc.name, socket, uid, gid, wantLog)
 			st := procStatus(t, pid)
 			if ids := tc.u.Uid + " " + tc.u.Uid + " " + tc.u.Uid + " " + tc.u.Uid; st["Uid"] != ids || st["CapEff"] != "0000000000000000" {
 				t.Errorf("panel runs as Uid %q CapEff %q, want %q and no capabilities", st["Uid"], st["CapEff"], ids)
@@ -206,7 +215,7 @@ func TestWebPanelUserLink(t *testing.T) {
 	t.Cleanup(func() { stop(); <-served })
 	uid, _ := strconv.Atoi(panelUser.Uid)
 	gid, _ := strconv.Atoi(panelUser.Gid)
-	origin, _, _ := startPanel(t, dir, "links", socket, uid, gid)
+	origin, _, _ := startPanel(t, dir, "links", socket, uid, gid, "")
 
 	// The operator: bob gets a device and a link through the API, alice a
 	// device through the API and a link from the CLI, with the token in the
@@ -273,7 +282,7 @@ func (l linkTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 // startPanel runs `lotsman web` as uid:gid, with no supplementary groups,
 // and waits until it answers. It returns the panel's origin, the URL it
 // listens on and its pid.
-func startPanel(t *testing.T, dir, name, socket string, uid, gid int) (origin, url string, pid int) {
+func startPanel(t *testing.T, dir, name, socket string, uid, gid int, wantLog string) (origin, url string, pid int) {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -310,6 +319,9 @@ func startPanel(t *testing.T, dir, name, socket string, uid, gid int) (origin, u
 			cmd.Process.Kill()
 			<-exited
 			t.Errorf("panel ignored SIGTERM")
+		}
+		if !strings.Contains(stderr.String(), wantLog) {
+			t.Errorf("panel did not log %q", wantLog)
 		}
 		if t.Failed() {
 			t.Logf("panel log:\n%s", stderr.String())

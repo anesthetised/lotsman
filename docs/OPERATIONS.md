@@ -27,8 +27,9 @@ The `useradd` step creates the system user that proxy upstream helpers run as (s
 `outline` or `vless` upstreams. Without it the helpers fall back to uid/gid 65534 (`nobody`) and
 the daemon logs a warning once.
 
-The `groupadd` step creates the group that may use the [control socket](#control-socket), the web
-panel's. Without it the socket is root-only and the daemon logs a warning at start. The
+The `groupadd` step gives the web panel's group filesystem access to the
+[control socket](#control-socket). Without it the socket is root-only and the daemon logs a
+warning at start. The
 [web panel](#web-panel) has its own install steps.
 
 Put each provider config into `/etc/lotsman/upstreams/<name>.conf`, reference them in
@@ -242,7 +243,11 @@ once as `upstream is not running, will retry every health round`, and `upstream 
 recovery. A failed dataplane update is retried the same way. Clients whose upstream was removed are
 blocked for a moment and rerouted on the same pass. `listen`, `subnet` and `state_dir` cannot change
 live; a reload that touches them is rejected as a whole and logged. A config that fails validation is
-logged and ignored. A changed client MTU only reaches clients that re-import their config.
+logged and ignored. When the dataplane accepts the available upstreams, the panel and live
+status report their applied MTU, even if a provider could not be opened. A failed dataplane
+update keeps the previous MTU until a retry succeeds. The local `device add` and `device show`
+commands calculate the MTU from the upstream files on disk. A changed client MTU only reaches
+clients that re-import their config.
 
 If route cleanup fails, the daemon logs the error and retries on subsequent reconciliations.
 It retains the previous assignment in status until cleanup succeeds, and finishes removing old
@@ -606,8 +611,9 @@ edit their routes, sees providers and may use every upstream.
   default). The daemon narrows every route to them before choosing, `-fallback` included, and the
   user's page shows only them and the upstreams a device of theirs is still routed through. Names
   must exist when written; one removed from the config later is ignored, so a list of only removed
-  names allows nothing and the user's devices are blocked. Changing the exits leaves the routes as
-  they are: they match less, or nothing.
+  names allows nothing and the user's devices are blocked. Changing the exits leaves the saved
+  routes as they are: they match less, or nothing. When permissions narrow, Lotsman clears the
+  device's existing flow pins before applying the new policy. Connections may need to reopen.
 
 ### User links
 
@@ -628,8 +634,10 @@ like a private key: send it over a channel you trust, and if it leaks, run `user
 shown again, only replaced. The address comes from `-url`, else from `public_url` in the
 [panel's config](#panel-configuration) (`$LOTSMAN_WEB_CONFIG` or `/etc/lotsman/web.yaml`); with
 neither, the command prints only the token and says how the address is built. `user rm` of the
-whole user also ends their link. The panel trusts a resolved link for 30 seconds, so a rotated or
-revoked link stops working within 30 seconds, and a live view it opened within a minute.
+whole user also ends their link and invalidates their account at the daemon immediately. The panel
+trusts a resolved link for 30 seconds, so a rotated or revoked link stops working within 30 seconds,
+and a live view it opened within a minute. A replacement user with the same name has a new account
+generation.
 
 Users are limited on their page, not in the CLI:
 
@@ -653,7 +661,7 @@ token to the panel in a header, which proxies do not log by default. A link cut 
 ## Watching it
 
 ```bash
-lotsman upstream status
+sudo lotsman upstream status
 lotsman incidents       # see Incidents
 journalctl -u lotsman -f
 ip rule show            # one "from <client>/32 lookup 100x" per routed client
@@ -663,7 +671,8 @@ nft list table inet lotsman
 Health transitions and every routing decision are logged. `status.json` in the state directory is
 what `upstream status` and the live columns of `user list` read; the daemon writes it right after
 its first reconcile and then after every health round, so a reload that changes `health.interval`
-changes the refresh rate at once.
+changes the refresh rate at once. The snapshot is owner-only (`0600`), so run commands that
+read live status as the daemon owner or a privileged operator.
 
 The daemon logs at `info` by default. For more detail, pass `-log-level debug` before `serve` or set
 `LOTSMAN_LOG_LEVEL=debug` (`debug`, `info`, `warn`, `error`; the flag wins). `debug` also shows the
@@ -683,9 +692,10 @@ lists the kinds of [incident](#incidents) open for the upstream, `-` for none.
 ### Control socket
 
 The daemon serves its control API (`lotsman.v1` over Connect, defined in `api/lotsman/v1/`) on
-`/run/lotsman/control.sock` for the web panel. Anyone who can connect to it controls the gateway:
-the daemon trusts the socket's peer and checks no credentials, so the file mode is the boundary.
-It is `0660 root:lotsman-web`; add only the panel's user to that group.
+`/run/lotsman/control.sock` for the web panel. The socket grants full control of the gateway.
+It is `0660 root:lotsman-web`. On Linux the daemon also checks the UID recorded by the kernel
+and accepts root and the `lotsman-web` account. Run the panel as that account in the
+`lotsman-web` group. Restart the daemon if the panel account's UID changes.
 
 ```bash
 ls -l /run/lotsman/control.sock     # srw-rw---- 1 root lotsman-web ...
@@ -716,8 +726,8 @@ group and restart. The unit provides `/run/lotsman` (`RuntimeDirectory=lotsman`)
   for a missing one.
 - `UserSelfService`: a user's own view, devices, routes within their rights and history.
 
-Every other RPC returns `unimplemented`. Self-service RPCs act for the user named in the `Lotsman-User` request header,
-which only the [web panel](#web-panel) sets.
+Every other RPC returns `unimplemented`. Self-service RPCs verify the account generation in the
+`Lotsman-Account` request header, which the [web panel](#web-panel) sets.
 
 ## Web panel
 
@@ -845,8 +855,8 @@ it from the device or password manager; remove it there too.
 
 Sessions are a `__Host-lotsman-session` cookie (`HttpOnly`, `Secure`, `SameSite=Strict`). A session
 ends after an hour without a request, after 12 hours in any case, on **Sign out**, and when its
-passkey is revoked. An open live view is not cut when its session ends; the next call is refused
-and the page goes to the sign-in page. Sign-in and enrollment attempts are limited per client
+passkey is revoked. Open operator streams end within 35 seconds of sign-out, revocation or expiry.
+Watching alone does not reset the idle timeout. Sign-in and enrollment attempts are limited per client
 address (from `trusted_proxies`, see above; an IPv6 /64 counts as one): ten at once, then one per
 30 seconds; past that the panel answers `429`.
 
@@ -973,10 +983,11 @@ calls); an RPC without a scope is refused with `permission_denied`. Only POST is
 request body is at most 64 KiB, and only the RPC protocol headers reach the daemon: cookies,
 credentials, forwarded addresses and every `Lotsman-*` header the browser sent are dropped. A
 user's page sends its link's token as `Authorization: Bearer <token>`; the panel resolves it
-through the daemon and, for self-service calls, sets `Lotsman-User` itself. The `Authorization`
-header never reaches the daemon. When the daemon is down, or the panel's
-user is not in the `lotsman-web` group, calls answer `unavailable` and the panel logs
-`daemon unreachable` with the reason. The panel's own sign-in endpoints, under `/auth/`, are JSON
+through the daemon and, for self-service calls, sets `Lotsman-Account` itself. The `Authorization`
+header never reaches the daemon. If the panel cannot use the control socket, calls answer
+`unavailable`. The panel logs `daemon unreachable` with the socket path and error.
+Check the daemon service, the panel's `socket` setting and its system user and group.
+The panel's own sign-in endpoints, under `/auth/`, are JSON
 over POST with the same `Origin` check, and never reach the daemon.
 
 ## Monitoring
@@ -987,10 +998,11 @@ metrics:
 ```
 
 `GET /metrics` serves the Prometheus text format. The endpoint is off unless `metrics.listen` is
-set, and an unspecified address (`0.0.0.0`, `::`) is refused: the per-client series carry user
-and device names. On the gateway address every connected client can read it (Lotsman's
-firewall lets clients reach only that address and port on the host); on loopback only a scraper on
-the host can. Changing `metrics.listen` needs a restart.
+set to a specific address. Binding the tunnel gateway address gives VPN clients access to
+aggregate peer counts, upstream health, and host metrics. The per-device series labeled
+`user` and `device` are available only on loopback. Scrapers that need those series can switch
+the listener to `127.0.0.1:9100` and scrape locally or over a private SSH forward.
+Changing `metrics.listen` needs a restart.
 
 | Metric | Labels | Meaning |
 |---|---|---|
@@ -1435,12 +1447,17 @@ still using `iptables-legacy` allow `lm0 → lm-up-*` and the replies by hand. T
 must be open for input.
 
 **Clients and the host itself.** Lotsman's `input` chain drops everything clients send to the host
-itself except a ping to the gateway address, the `metrics.listen` endpoint when it is set, and
+itself except a ping to the gateway address, a non-loopback `metrics.listen` endpoint, and
 replies to connections the host opened toward a client. SSH, Docker's bridge address, a resolver or
 anything else bound to `0.0.0.0` is unreachable through the tunnel, even if ufw or firewalld allows
 it: a drop in any nftables chain is final. Lotsman's accepts do not override other firewalls either,
 so on a host with ufw or firewalld the metrics port must still be opened for input on `lm0`.
 Clients that need DNS should use a resolver on the internet, not one on the gateway.
+
+**Upstreams and the host itself.** AWG and proxy interfaces accept host-local replies to traffic
+the gateway initiated, including related ICMP errors. Lotsman drops unsolicited upstream input.
+The client ping and metrics exceptions apply only to downstream ingress. Other host firewalls
+can further restrict accepted traffic.
 
 **`another lotsman serve is running in this network namespace`** (or `is using state_dir`). Only
 one daemon may run per network namespace, since all of them would share `lm0`, the routing rules
