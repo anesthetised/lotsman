@@ -25,7 +25,7 @@ user (Amnezia app) ──AWG2──▶ [lm0 TUN] ──kernel policy routing─�
 | Fail-closed | Mandatory | User traffic must never leave via the host's own IP. nftables admits only authorized peers from `lm0` into an `lm-up-*`; all other forwarding from `lm0` is dropped. |
 | Host firewalls | Accept rules inserted into foreign forward chains | Docker's `FORWARD DROP` and ufw would otherwise silently drop forwarded traffic; same approach as Tailscale. |
 | Proxy upstreams | A userspace TCP/IP stack per upstream on its own TUN, flows re-originated through a pluggable dialer (Shadowsocks, VLESS + REALITY through embedded xray-core), each in its own unprivileged helper process | Keeps kernel routing, pinning and fail-closed identical for every upstream kind; a panic in the stack takes down one upstream, not the gateway; see [Proxy upstreams](#proxy-upstreams-outline). |
-| Control API | `lotsman.v1` over Connect on a root-owned unix socket, `/run/lotsman/control.sock` | One typed API for the web panel and, through it, the browser; the socket's file mode is the only boundary, so the daemon needs no authentication of its own; see [Control API](#control-api-127). |
+| Control API | `lotsman.v1` over Connect on a root-owned unix socket, `/run/lotsman/control.sock` | One typed API for the web panel and, through it, the browser. Linux checks socket permissions and peer credentials. See [Control API](#control-api-127). |
 | Web panel | `lotsman web`, a separate unprivileged process that forwards the same API with a scope per RPC | A bug in the browser-facing code runs as `lotsman-web`, not root, and never sees `lotsman.db`; see [Web panel](#web-panel-132). |
 
 ## AmneziaWG implementation notes (verified 2026-09-17)
@@ -516,10 +516,10 @@ bare IP for ICMP. An unknown `peer_id` is `not_found`; a failed conntrack read e
 with `unavailable`, and a build without conntrack (not Linux) answers `failed_precondition`, since
 retrying cannot help there.
 
-- Trust boundary: the socket's peer is trusted, and the file mode is the boundary. The socket is
-  `0660 root:lotsman-web`; whoever can connect has the operator's full control, and the daemon
-  checks no credentials. The `Lotsman-Account` header that `UserSelfService` reads is trusted
-  for the same reason: the panel sets it and drops any value supplied by a browser.
+- The control socket grants full control of the gateway. The file is `0660 root:lotsman-web`.
+  On Linux the daemon also uses `SO_PEERCRED` to admit only UID 0 or the `lotsman-web`
+  account before serving HTTP. The daemon trusts the `Lotsman-Account` header over that socket.
+  The panel sets it and drops any value supplied by a browser.
 - Lifecycle: the socket is created only after the instance locks (#114) are held, so a refused
   second `serve` never touches the running daemon's socket. It is bound inside a temporary
   `0700` directory, given its mode and group, and renamed into place, so it is never reachable

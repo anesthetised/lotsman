@@ -47,6 +47,16 @@ func ownGroup(t *testing.T) (name string, gid int) {
 
 func discard() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
+// Use the test process as the panel when running without privileges.
+func listenAsSelf(t *testing.T, path, group string) (net.Listener, error) {
+	t.Helper()
+	u, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return listen(path, group, u.Username, discard())
+}
+
 // client returns a status client over the unix socket at path.
 func client(path string) lotsmanv1connect.StatusServiceClient {
 	hc := &http.Client{Transport: &http.Transport{
@@ -60,7 +70,7 @@ func client(path string) lotsmanv1connect.StatusServiceClient {
 func TestListenServesAndRemovesSocket(t *testing.T) {
 	path := socketPath(t)
 	group, gid := ownGroup(t)
-	ln, err := Listen(path, group, discard())
+	ln, err := listenAsSelf(t, path, group)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +170,7 @@ func TestListenReplacesStaleSocket(t *testing.T) {
 func TestListenRefusesLiveSocket(t *testing.T) {
 	path := socketPath(t)
 	group, _ := ownGroup(t)
-	live, err := Listen(path, group, discard())
+	live, err := listenAsSelf(t, path, group)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -193,7 +193,8 @@ func (a *api) daemonError(w http.ResponseWriter, r *http.Request, err error) {
 	if r.Context().Err() != nil {
 		return // the browser or the panel went away
 	}
-	a.log.Warn("daemon unreachable", "procedure", r.URL.Path, "error", err)
+	a.log.Warn("daemon unreachable", "procedure", r.URL.Path, "error", err,
+		"hint", "check lotsman.service and the socket path, and run the panel as "+control.PanelUser+" with group "+control.Group)
 	a.fail(w, r, connect.NewError(connect.CodeUnavailable, "the gateway daemon is not reachable"))
 }
 

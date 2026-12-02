@@ -313,6 +313,8 @@ All notable changes to Lotsman are documented here. The format follows
   load; a 200 MiB limit about halves the peak for at most a 20% loss in the slowest case (#106).
 
 ### Fixed
+- On Linux the control socket verifies the connecting UID and admits root and the
+  `lotsman-web` account (#196).
 - AWG and proxy upstreams accept host-local replies to gateway-initiated traffic and drop
   unsolicited inbound connections (#190).
 - Sign-in and self-service rate limiters preserve existing budgets at capacity and wait for a

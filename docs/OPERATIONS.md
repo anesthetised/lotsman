@@ -27,8 +27,9 @@ The `useradd` step creates the system user that proxy upstream helpers run as (s
 `outline` or `vless` upstreams. Without it the helpers fall back to uid/gid 65534 (`nobody`) and
 the daemon logs a warning once.
 
-The `groupadd` step creates the group that may use the [control socket](#control-socket), the web
-panel's. Without it the socket is root-only and the daemon logs a warning at start. The
+The `groupadd` step gives the web panel's group filesystem access to the
+[control socket](#control-socket). Without it the socket is root-only and the daemon logs a
+warning at start. The
 [web panel](#web-panel) has its own install steps.
 
 Put each provider config into `/etc/lotsman/upstreams/<name>.conf`, reference them in
@@ -687,9 +688,10 @@ lists the kinds of [incident](#incidents) open for the upstream, `-` for none.
 ### Control socket
 
 The daemon serves its control API (`lotsman.v1` over Connect, defined in `api/lotsman/v1/`) on
-`/run/lotsman/control.sock` for the web panel. Anyone who can connect to it controls the gateway:
-the daemon trusts the socket's peer and checks no credentials, so the file mode is the boundary.
-It is `0660 root:lotsman-web`; add only the panel's user to that group.
+`/run/lotsman/control.sock` for the web panel. The socket grants full control of the gateway.
+It is `0660 root:lotsman-web`. On Linux the daemon also checks the UID recorded by the kernel
+and accepts root and the `lotsman-web` account. Run the panel as that account in the
+`lotsman-web` group. Restart the daemon if the panel account's UID changes.
 
 ```bash
 ls -l /run/lotsman/control.sock     # srw-rw---- 1 root lotsman-web ...
@@ -978,9 +980,10 @@ request body is at most 64 KiB, and only the RPC protocol headers reach the daem
 credentials, forwarded addresses and every `Lotsman-*` header the browser sent are dropped. A
 user's page sends its link's token as `Authorization: Bearer <token>`; the panel resolves it
 through the daemon and, for self-service calls, sets `Lotsman-Account` itself. The `Authorization`
-header never reaches the daemon. When the daemon is down, or the panel's
-user is not in the `lotsman-web` group, calls answer `unavailable` and the panel logs
-`daemon unreachable` with the reason. The panel's own sign-in endpoints, under `/auth/`, are JSON
+header never reaches the daemon. If the panel cannot use the control socket, calls answer
+`unavailable`. The panel logs `daemon unreachable` with the socket path and error.
+Check the daemon service, the panel's `socket` setting and its system user and group.
+The panel's own sign-in endpoints, under `/auth/`, are JSON
 over POST with the same `Origin` check, and never reach the daemon.
 
 ## Monitoring
