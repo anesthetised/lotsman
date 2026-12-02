@@ -99,9 +99,14 @@ func FetchKey(ctx context.Context, client *http.Client, loc *Location) (Key, str
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		// A *url.Error quotes the URL; what it wraps does not.
+		// A *url.Error quotes the request URL.
 		if ue, ok := errors.AsType[*url.Error](err); ok {
 			err = ue.Err
+		}
+		// net/http reports a malformed redirect as an untyped error that
+		// includes the entire Location header.
+		if strings.HasPrefix(err.Error(), "failed to parse Location header ") {
+			return nil, "", errors.New("fetch dynamic key: malformed redirect URL")
 		}
 		return nil, "", fmt.Errorf("fetch dynamic key: %w", err)
 	}

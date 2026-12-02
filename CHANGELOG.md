@@ -335,8 +335,8 @@ All notable changes to Lotsman are documented here. The format follows
   flows pinned before a route preference change (#186).
 - Linux release binaries include the production web panel. CI checks the embedded files on amd64
   and arm64 before publishing (#191).
-- Dynamic Outline key fetches omit the `Referer` header on HTTPS redirects to keep credential
-  URLs private (#188).
+- Dynamic Outline key fetches omit the `Referer` header on HTTPS redirects and redact malformed
+  redirect URLs in errors (#188).
 - Config downloads in both web panels preserve the `.conf` extension in browsers
   that append `.txt` to downloads with a plain-text MIME type.
 - AWG upstreams on low-PMTU paths can set `disable_udp_gso: true` to avoid

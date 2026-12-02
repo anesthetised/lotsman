@@ -233,6 +233,8 @@ func TestFetchKeyRedirects(t *testing.T) {
 			resp.Header.Set("Location", "https://next.example.org"+dynSecretPath+"/key")
 		case dynSecretPath + "/to-http":
 			resp.Header.Set("Location", "http://next.example.org"+dynSecretPath+"/key")
+		case dynSecretPath + "/malformed":
+			resp.Header.Set("Location", dynSecretPath+"/%")
 		case dynSecretPath + "/loop":
 			loopRequests++
 			resp.Header.Set("Location", dynSecretPath+"/loop")
@@ -258,6 +260,9 @@ func TestFetchKeyRedirects(t *testing.T) {
 	}
 	if _, _, err := fetch(t, client, start("/to-http"), 5*time.Second); err == nil || !strings.Contains(err.Error(), "non-https") {
 		t.Errorf("redirect to http: %v", err)
+	}
+	if _, _, err := fetch(t, client, start("/malformed"), 5*time.Second); err == nil || err.Error() != "fetch dynamic key: malformed redirect URL" {
+		t.Error("malformed redirect did not produce the redacted error")
 	}
 	if _, _, err := fetch(t, client, start("/loop"), 5*time.Second); err == nil || !strings.Contains(err.Error(), "10 redirects") {
 		t.Errorf("redirect loop: %v", err)
