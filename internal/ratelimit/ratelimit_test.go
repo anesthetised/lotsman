@@ -53,8 +53,13 @@ func TestCapacityAndRetry(t *testing.T) {
 	const capacity = 2
 	l := NewWithCapacity[int](time.Minute, 2, capacity)
 	now := time.Unix(0, 0)
-	if !l.Allow(0, now) || !l.Allow(0, now) || !l.Allow(1, now) {
-		t.Fatal("initial allowance refused")
+	for range 2 {
+		if !l.Allow(0, now) {
+			t.Fatal("initial allowance refused for key 0")
+		}
+	}
+	if !l.Allow(1, now) {
+		t.Fatal("initial allowance refused for key 1")
 	}
 	later := now.Add(15 * time.Second)
 	for key := 2; key < 12; key++ {
