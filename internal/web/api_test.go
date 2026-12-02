@@ -160,12 +160,12 @@ func TestAPIPublicNeedsNoSignIn(t *testing.T) {
 }
 
 // What the daemon gets: the procedure at its own path, the body, the
-// protocol headers, and Lotsman-User only as the panel set it.
+// protocol headers, and Lotsman-Account only as the panel set it.
 func TestAPIForwardsOnlyProtocolHeaders(t *testing.T) {
 	browser := func(procedure string) *http.Request {
 		r := rpc(procedure, "payload")
 		r.Header.Set("Connect-Timeout-Ms", "5000")
-		r.Header.Set("Lotsman-User", "mallory")
+		r.Header.Set("Lotsman-Account", "mallory")
 		r.Header["lotsman-user"] = []string{"mallory"} // as an HTTP/2 hop may pass it
 		r.Header.Set("Lotsman-Anything", "x")
 		r.Header.Set("Cookie", "session=secret")
@@ -198,7 +198,7 @@ func TestAPIForwardsOnlyProtocolHeaders(t *testing.T) {
 				"Content-Type": {"application/proto"}, "Connect-Protocol-Version": {"1"}, "Connect-Timeout-Ms": {"5000"},
 			}
 			if tc.user != "" {
-				want["Lotsman-User"] = []string{tc.user}
+				want["Lotsman-Account"] = []string{tc.user}
 			}
 			for name := range got.Header {
 				if name == "User-Agent" || name == "Content-Length" {

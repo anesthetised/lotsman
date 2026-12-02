@@ -62,20 +62,61 @@ func (s *Store) RevokeLink(user string) error {
 	return tx.Commit()
 }
 
-// ResolveLink returns the user whose live link token is. ErrNotFound for
-// anything else: a malformed, unknown or revoked token, or one of a user
-// since removed.
+// LinkAccount identifies an account across requests and link rotations. The
+// first issued link's hash is unique and retained until the account is deleted.
+// SQLite may reuse a deleted user's row ID, but a new account has new links.
+type LinkAccount struct {
+	Name       string
+	Generation string
+}
+
+// ResolveLink returns the current owner name of an active link.
 func (s *Store) ResolveLink(token string) (string, error) {
+	account, err := s.ResolveAccount(token)
+	return account.Name, err
+}
+
+// ResolveAccount resolves an active token and its account generation in one
+// snapshot. Existing link rows already hold everything this requires.
+func (s *Store) ResolveAccount(token string) (LinkAccount, error) {
 	if !ValidToken(token) {
-		return "", ErrNotFound
+		return LinkAccount{}, ErrNotFound
 	}
-	var name string
-	err := s.db.QueryRow(`SELECT u.name FROM user_links l JOIN users u ON u.id = l.user_id
-		WHERE l.token_hash = ? AND l.revoked_at IS NULL`, hashToken(token)).Scan(&name)
+	var a LinkAccount
+	err := s.db.QueryRow(`SELECT u.name, (SELECT hex(first.token_hash) FROM user_links first
+		WHERE first.user_id = u.id ORDER BY first.id LIMIT 1)
+		FROM user_links l JOIN users u ON u.id = l.user_id
+		WHERE l.token_hash = ? AND l.revoked_at IS NULL`, hashToken(token)).Scan(&a.Name, &a.Generation)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotFound
+		return LinkAccount{}, ErrNotFound
 	}
-	return name, err
+	return a, err
+}
+
+// accountUserID is the owner of the link hash the panel resolved. Revocation
+// is checked by ResolveLink on the panel's usual schedule. Deletion removes
+// every link immediately, including the row that identifies the account.
+const accountUserID = `SELECT l.user_id FROM user_links l WHERE l.token_hash = unhex(?)
+	AND l.id = (SELECT first.id FROM user_links first WHERE first.user_id = l.user_id ORDER BY first.id LIMIT 1)`
+
+// AccountDevices reads the account, its rights and its devices from the same
+// database snapshot. A deleted account never resolves to its replacement.
+func (s *Store) AccountDevices(generation string) (User, []Peer, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return User{}, nil, err
+	}
+	defer tx.Rollback()
+	users, err := queryUsers(tx, "WHERE u.id = ("+accountUserID+")", generation)
+	if err != nil {
+		return User{}, nil, err
+	}
+	if len(users) == 0 {
+		return User{}, nil, ErrNotFound
+	}
+	u := users[0]
+	peers, err := queryPeers(tx, "WHERE p.user_id = ?", u.ID)
+	return u, peers, err
 }
 
 // ValidToken reports whether token has the form IssueLink gives tokens.

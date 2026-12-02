@@ -16,8 +16,8 @@ const (
 	Public
 	// Operator RPCs need a signed-in operator.
 	Operator
-	// User RPCs need a user's link; the daemon gets the user in the
-	// Lotsman-User header.
+	// User RPCs need a user's link; the daemon gets the account generation in the
+	// Lotsman-Account header.
 	User
 )
 
@@ -62,7 +62,7 @@ var Scopes = map[string]Scope{
 	lotsmanv1connect.UserServiceIssueLinkProcedure:    Operator,
 	lotsmanv1connect.UserServiceRevokeLinkProcedure:   Operator,
 
-	// The panel resolves a link itself before it sets Lotsman-User.
+	// The panel resolves a link itself before it sets Lotsman-Account.
 	lotsmanv1connect.UserSelfServiceResolveLinkProcedure:     Internal,
 	lotsmanv1connect.UserSelfServiceGetProcedure:             User,
 	lotsmanv1connect.UserSelfServiceWatchProcedure:           User,
@@ -79,6 +79,6 @@ var Scopes = map[string]Scope{
 type Authenticator interface {
 	// Operator returns nil when r comes from a signed-in operator.
 	Operator(r *http.Request) error
-	// User returns the user whose link r carries.
+	// User returns the immutable generation of the account whose link r carries.
 	User(r *http.Request) (string, error)
 }

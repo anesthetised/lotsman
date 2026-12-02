@@ -519,8 +519,8 @@ retrying cannot help there.
 
 - Trust boundary: the socket's peer is trusted, and the file mode is the boundary. The socket is
   `0660 root:lotsman-web`; whoever can connect has the operator's full control, and the daemon
-  checks no credentials. The `Lotsman-User` header that `UserSelfService` reads is trusted
-  for the same reason: only the panel can send it, and the panel strips it from browsers.
+  checks no credentials. The `Lotsman-Account` header that `UserSelfService` reads is trusted
+  for the same reason: the panel sets it and drops any value supplied by a browser.
 - Lifecycle: the socket is created only after the instance locks (#114) are held, so a refused
   second `serve` never touches the running daemon's socket. It is bound inside a temporary
   `0700` directory, given its mode and group, and renamed into place, so it is never reachable
@@ -587,8 +587,8 @@ browser ──https──▶ reverse proxy ──http──▶ lotsman web ─�
 - What reaches the daemon: only the RPC protocol headers (`Content-Type`, `Content-Encoding`,
   `Accept-Encoding`, `Te`, `Connect-*`, `Grpc-*`, `X-Grpc-Web`). Cookies, credentials, forwarded
   addresses and any `Lotsman-*` header from the browser are dropped; for user-scope calls the panel
-  then sets `Lotsman-User` to the user it resolved. It is an allowlist rather than stripping
-  `Lotsman-*` alone, so a future trusted header cannot leak through by default.
+  then sets `Lotsman-Account` to the account generation it resolved. An allowlist keeps future
+  trusted headers from being forwarded by default.
 - Browser checks: API and `/auth/` calls and every non-GET/HEAD request need `Origin` equal to `public_url`'s
   origin; `Host` is never used, so DNS rebinding and a spoofed `Host` get nowhere. Plain page loads
   carry no `Origin` and serve only the public UI. `X-Forwarded-For` is read only when the peer is in
@@ -720,17 +720,20 @@ reaches neither the reverse proxy's access log nor the panel with the page reque
   memory only (no storage; it stays in the address bar, as the link is a bookmark) and sends it on
   every call as `Authorization: Bearer <token>`. A missing or malformed token shows a message and
   calls nothing. The panel's `Links` authenticator resolves it with
-  `UserSelfService.ResolveLink` (internal scope) and sets `Lotsman-User`; the header allowlist drops
-  `Authorization` and any browser `Lotsman-*`. A resolved link is cached for 30 s, keyed by the
-  token's SHA-256 (at most 1024 entries); a failed resolution drops the entry. A user call that is
+  `UserSelfService.ResolveLink` (internal scope) and sets `Lotsman-Account`; the header allowlist
+  drops `Authorization` and any browser `Lotsman-*`. The account generation is the digest of its
+  first issued link. Rotation retains that row and deletion removes it. A resolved generation is
+  cached for 30 s, keyed by the bearer token's SHA-256 (at most 1024 entries). A failed resolution
+  drops the entry. A user call that is
   still running, a Watch stream, re-checks its link every 30 s and is cancelled once it no longer
   resolves, so revoking also ends open streams within a minute. Failed resolutions count per
   client address (an IPv6 `/64`): 10 at once, then one every 6 s; past that the panel refuses
   (`resource_exhausted`) without asking the daemon. With 256-bit tokens this protects the daemon from
   load, not the tokens from guessing. A malformed token never reaches the daemon; a daemon that does
   not answer is `unavailable` and counts as no failure.
-- Daemon: `UserSelfService` acts for the `Lotsman-User` user: none, more than one value or an
-  unknown user is `unauthenticated`. Another user's peer is `not_found` with the same message as a
+- Daemon: `UserSelfService` verifies the `Lotsman-Account` generation against the store. A missing,
+  repeated or unknown generation is `unauthenticated`. Device access uses that account's snapshot
+  and non-reused device IDs. Another user's peer is `not_found` with the same message as a
   missing one, never `permission_denied`, so a `peer_id` does not reveal whether it exists.
   `AddDevice` enforces `users.max_devices` (default 5; `0` refuses every addition with
   `permission_denied`) and a per-user token bucket of 10 additions, then one every 6 minutes; the

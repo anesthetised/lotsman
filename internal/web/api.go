@@ -87,13 +87,13 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, connect.NewError(connect.CodePermissionDenied, "not available through the panel"))
 		return
 	}
-	var user string
+	var account string
 	var err error
 	switch scope {
 	case Operator:
 		err = a.auth.Operator(r)
 	case User:
-		if user, err = a.auth.User(r); err == nil && user == "" {
+		if account, err = a.auth.User(r); err == nil && account == "" {
 			err = errors.New("no user")
 		}
 	}
@@ -122,24 +122,24 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	if user != "" {
+	if account != "" {
 		var stop context.CancelFunc
-		ctx, stop = a.whileUser(r, user)
+		ctx, stop = a.whileUser(r, account)
 		defer stop()
 	}
 	out := r.Clone(ctx)
 	out.URL.Path, out.URL.RawPath = procedure, ""
 	out.Header = forwardHeaders(r.Header)
-	if user != "" {
-		out.Header.Set(control.UserHeader, user)
+	if account != "" {
+		out.Header.Set(control.AccountHeader, account)
 	}
 	out.Body, out.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
 	a.proxy.ServeHTTP(w, out)
 }
 
 // whileUser is r's context, cancelled once r's link no longer resolves to
-// user, so a revoked link also ends the streams it opened.
-func (a *api) whileUser(r *http.Request, user string) (context.Context, context.CancelFunc) {
+// that account, so a revoked link also ends the streams it opened.
+func (a *api) whileUser(r *http.Request, account string) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(r.Context())
 	go func() {
 		tick := time.NewTicker(a.recheck)
@@ -150,7 +150,7 @@ func (a *api) whileUser(r *http.Request, user string) (context.Context, context.
 				return
 			case <-tick.C:
 			}
-			if again, err := a.auth.User(r); err != nil || again != user {
+			if again, err := a.auth.User(r); err != nil || again != account {
 				a.log.Debug("user call ended: link no longer valid", "client", ClientAddr(r), "error", err)
 				cancel()
 				return

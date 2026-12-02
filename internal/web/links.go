@@ -41,7 +41,7 @@ const (
 	resolveTimeout = 5 * time.Second
 )
 
-// Resolver turns a link's token into its user: the daemon's
+// Resolver turns a link token into the account generation returned by the daemon's
 // UserSelfService.ResolveLink, or a fake in tests. A token that names no
 // one fails with connect.CodeNotFound.
 type Resolver interface {
@@ -60,7 +60,7 @@ type daemonResolver struct {
 
 func (d daemonResolver) Resolve(ctx context.Context, token string) (string, error) {
 	res, err := d.client.ResolveLink(ctx, &lotsmanv1.ResolveLinkRequest{Token: token})
-	return res.GetUser(), err
+	return res.GetAccount(), err
 }
 
 // Links signs users in by their links. It keeps resolved links for linkTTL,
@@ -76,7 +76,7 @@ type Links struct {
 }
 
 type cachedLink struct {
-	user    string
+	account string
 	expires time.Time
 }
 
@@ -103,7 +103,7 @@ var (
 	errTooMany     = connect.NewError(connect.CodeResourceExhausted, "too many unknown links from this address; try again later")
 )
 
-// User returns the user whose link r carries.
+// User returns the immutable generation of the account whose link r carries.
 func (l *Links) User(r *http.Request) (string, error) {
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || token == "" {
@@ -115,24 +115,24 @@ func (l *Links) User(r *http.Request) (string, error) {
 	c, ok := l.cache[key]
 	l.mu.Unlock()
 	if ok && now.Before(c.expires) {
-		return c.user, nil
+		return c.account, nil
 	}
 
 	client := clientPrefix(ClientAddr(r))
 	if l.failures.Exhausted(client, now) {
 		return "", errTooMany
 	}
-	var user string
+	var account string
 	var err error = errUnknownLink
 	if store.ValidToken(token) {
 		ctx, cancel := context.WithTimeout(r.Context(), resolveTimeout)
-		user, err = l.resolver.Resolve(ctx, token)
+		account, err = l.resolver.Resolve(ctx, token)
 		cancel()
 	}
 	switch {
-	case err == nil && user != "":
-		l.remember(key, user, now)
-		return user, nil
+	case err == nil && account != "":
+		l.remember(key, account, now)
+		return account, nil
 	case err == nil, err == errUnknownLink, connect.CodeOf(err) == connect.CodeNotFound:
 		l.forget(key)
 		l.failures.Allow(client, now)
@@ -142,7 +142,7 @@ func (l *Links) User(r *http.Request) (string, error) {
 	return "", connect.NewError(connect.CodeUnavailable, "the gateway daemon is not reachable")
 }
 
-func (l *Links) remember(key [sha256.Size]byte, user string, now time.Time) {
+func (l *Links) remember(key [sha256.Size]byte, account string, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if len(l.cache) >= maxCachedLinks {
@@ -155,7 +155,7 @@ func (l *Links) remember(key [sha256.Size]byte, user string, now time.Time) {
 			return
 		}
 	}
-	l.cache[key] = cachedLink{user: user, expires: now.Add(linkTTL)}
+	l.cache[key] = cachedLink{account: account, expires: now.Add(linkTTL)}
 }
 
 func (l *Links) forget(key [sha256.Size]byte) {

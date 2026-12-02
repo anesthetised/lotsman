@@ -629,8 +629,10 @@ like a private key: send it over a channel you trust, and if it leaks, run `user
 shown again, only replaced. The address comes from `-url`, else from `public_url` in the
 [panel's config](#panel-configuration) (`$LOTSMAN_WEB_CONFIG` or `/etc/lotsman/web.yaml`); with
 neither, the command prints only the token and says how the address is built. `user rm` of the
-whole user also ends their link. The panel trusts a resolved link for 30 seconds, so a rotated or
-revoked link stops working within 30 seconds, and a live view it opened within a minute.
+whole user also ends their link and invalidates their account at the daemon immediately. The panel
+trusts a resolved link for 30 seconds, so a rotated or revoked link stops working within 30 seconds,
+and a live view it opened within a minute. A replacement user with the same name has a new account
+generation.
 
 Users are limited on their page, not in the CLI:
 
@@ -718,8 +720,8 @@ group and restart. The unit provides `/run/lotsman` (`RuntimeDirectory=lotsman`)
   for a missing one.
 - `UserSelfService`: a user's own view, devices, routes within their rights and history.
 
-Every other RPC returns `unimplemented`. Self-service RPCs act for the user named in the `Lotsman-User` request header,
-which only the [web panel](#web-panel) sets.
+Every other RPC returns `unimplemented`. Self-service RPCs verify the account generation in the
+`Lotsman-Account` request header, which the [web panel](#web-panel) sets.
 
 ## Web panel
 
@@ -975,7 +977,7 @@ calls); an RPC without a scope is refused with `permission_denied`. Only POST is
 request body is at most 64 KiB, and only the RPC protocol headers reach the daemon: cookies,
 credentials, forwarded addresses and every `Lotsman-*` header the browser sent are dropped. A
 user's page sends its link's token as `Authorization: Bearer <token>`; the panel resolves it
-through the daemon and, for self-service calls, sets `Lotsman-User` itself. The `Authorization`
+through the daemon and, for self-service calls, sets `Lotsman-Account` itself. The `Authorization`
 header never reaches the daemon. When the daemon is down, or the panel's
 user is not in the `lotsman-web` group, calls answer `unavailable` and the panel logs
 `daemon unreachable` with the reason. The panel's own sign-in endpoints, under `/auth/`, are JSON

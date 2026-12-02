@@ -31,6 +31,7 @@ type Users interface {
 	RemoveUser(name string) error
 	PeerConfig(p store.Peer) string
 	MaxDevices() int
+	ApplyDeviceChanges()
 }
 
 // userService is the operator's: any user, no limits.
@@ -151,9 +152,13 @@ func (s userService) SetRoute(_ context.Context, req *lotsmanv1.SetRouteRequest)
 	if err != nil {
 		return nil, notFound(err, "no such device")
 	}
-	p, err := setRoute(s.users, u, req.GetDevice(), req.GetRoute())
+	route, err := validRoute(s.users, u.Rights, req.GetRoute())
 	if err != nil {
 		return nil, err
+	}
+	p, err := s.users.SetRoute(u.Name, req.GetDevice(), route)
+	if err != nil {
+		return nil, notFound(err, "no such device")
 	}
 	return deviceMessage(p), nil
 }
@@ -196,26 +201,12 @@ func (s userService) RevokeLink(_ context.Context, req *lotsmanv1.RevokeLinkRequ
 	return &lotsmanv1.RevokeLinkResponse{}, nil
 }
 
-// setRoute gives u's device a valid route, for both services: the
-// self-service checks the user's rights first.
-func setRoute(users Users, u store.User, device string, m *lotsmanv1.Route) (store.Peer, error) {
-	if m == nil {
-		return store.Peer{}, connect.NewError(connect.CodeInvalidArgument, "route is required")
-	}
-	route, err := validRoute(users, u.Rights, m)
-	if err != nil {
-		return store.Peer{}, err
-	}
-	p, err := users.SetRoute(u.Name, device, route)
-	if err != nil {
-		return store.Peer{}, notFound(err, "no such device")
-	}
-	return p, nil
-}
-
 // validRoute is m once it passes policy.Route.Validate against the running
 // upstreams that rights allow.
 func validRoute(users Users, rights store.Rights, m *lotsmanv1.Route) (policy.Route, error) {
+	if m == nil {
+		return policy.Route{}, connect.NewError(connect.CodeInvalidArgument, "route is required")
+	}
 	route := routeOf(m)
 	if err := route.Validate(users.Upstreams(), rights.Exits); err != nil {
 		return policy.Route{}, connect.NewError(connect.CodeInvalidArgument, err.Error())

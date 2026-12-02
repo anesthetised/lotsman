@@ -196,30 +196,31 @@ func TestLinksDaemonDown(t *testing.T) {
 	}
 }
 
-// What reaches the daemon for a user's call: Lotsman-User as the link
+// What reaches the daemon for a user's call: Lotsman-Account as the link
 // resolved, never the browser's own, and no Authorization.
 func TestLinksForwarding(t *testing.T) {
 	daemon := &fakeDaemon{}
-	res := &fakeResolver{links: map[string]string{aliceToken: "alice"}}
+	res := &fakeResolver{links: map[string]string{aliceToken: "account-a"}}
 	h := testPanel(t, WithLinks(fakeAuth{}, NewLinks(res)), daemon)
 	r := rpc(lotsmanv1connect.UserSelfServiceGetProcedure, "")
 	r.Header.Set("Authorization", "Bearer "+aliceToken)
+	r.Header.Set("Lotsman-Account", "account-b")
 	r.Header.Set("Lotsman-User", "bob")
 	if got := errorCode(t, serve(h, r)); got != "" {
 		t.Fatalf("code %q", got)
 	}
 	calls := daemon.calls()
-	if len(calls) != 1 || calls[0].Header.Values("Lotsman-User")[0] != "alice" || len(calls[0].Header.Values("Lotsman-User")) != 1 ||
-		calls[0].Header.Get("Authorization") != "" {
+	if len(calls) != 1 || calls[0].Header.Get("Lotsman-Account") != "account-a" || len(calls[0].Header.Values("Lotsman-Account")) != 1 ||
+		calls[0].Header.Get("Authorization") != "" || calls[0].Header.Get("Lotsman-User") != "" {
 		t.Errorf("daemon got %v", calls[0].Header)
 	}
 
-	// A browser's Lotsman-User without a link gets nowhere; nor does a
+	// A browser's Lotsman-Account without a link gets nowhere; nor does a
 	// link on an operator call.
 	r = rpc(lotsmanv1connect.UserSelfServiceGetProcedure, "")
-	r.Header.Set("Lotsman-User", "alice")
+	r.Header.Set("Lotsman-Account", "alice")
 	if got := errorCode(t, serve(h, r)); got != "unauthenticated" {
-		t.Errorf("Lotsman-User alone: code %q", got)
+		t.Errorf("Lotsman-Account alone: code %q", got)
 	}
 	r = rpc(lotsmanv1connect.UserServiceListProcedure, "")
 	r.Header.Set("Authorization", "Bearer "+aliceToken)
@@ -302,6 +303,25 @@ func TestLinksEndToEnd(t *testing.T) {
 		t.Error("the stream outlived its revoked link")
 	}
 	stream.Close()
+
+	// Warm the cache with a live link, then replace its account before expiry.
+	active, err := users.St.IssueLink("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := client(active)
+	if _, err := session.Get(ctx, &lotsmanv1.GetSelfRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := users.St.DeleteUser("alice"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := users.St.CreateUser("alice"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Get(ctx, &lotsmanv1.GetSelfRequest{}); connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Errorf("cached link after account replacement: %v", err)
+	}
 
 	if strings.Contains(logs.String(), token) || strings.Contains(logs.String(), otherToken) {
 		t.Errorf("the log holds a token:\n%s", logs.String())

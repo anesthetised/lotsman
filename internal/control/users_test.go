@@ -35,11 +35,30 @@ func userClients(src Source) (lotsmanv1connect.UserServiceClient, lotsmanv1conne
 	return lotsmanv1connect.NewUserServiceClient(c), lotsmanv1connect.NewUserSelfServiceClient(c)
 }
 
-// as is a context whose calls carry Lotsman-User, as the panel sets it.
+// as is a context whose calls carry Lotsman-Account, as the panel sets it.
 func as(ctx context.Context, user string) context.Context {
 	ctx, info := connect.NewClientContext(ctx)
-	info.RequestHeader().Set(UserHeader, user)
+	info.RequestHeader().Set(AccountHeader, user)
 	return ctx
+}
+
+// linkedContext uses the same durable account generation as a real panel.
+func linkedContext(t *testing.T, users *controltest.Users, name string) context.Context {
+	t.Helper()
+	return as(t.Context(), linkedGeneration(t, users, name))
+}
+
+func linkedGeneration(t *testing.T, users *controltest.Users, name string) string {
+	t.Helper()
+	token, err := users.St.IssueLink(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account, err := users.St.ResolveAccount(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return account.Generation
 }
 
 func wantCode(t *testing.T, what string, err error, want connect.Code) {
@@ -250,22 +269,23 @@ func TestUserService(t *testing.T) {
 }
 
 // Every self-service RPC needs a user the store knows, in exactly one
-// Lotsman-User header.
+// Lotsman-Account header.
 func TestUserSelfServiceNeedsUser(t *testing.T) {
 	users := controltest.NewUsers(t)
 	users.St.CreateUser("alice")
 	_, self := userClients(newUserSource(users, daemon.Status{}))
-	twice := func(ctx context.Context) context.Context {
-		ctx, info := connect.NewClientContext(ctx)
-		info.RequestHeader().Add(UserHeader, "alice")
-		info.RequestHeader().Add(UserHeader, "alice")
-		return ctx
-	}
+	generation := linkedGeneration(t, users, "alice")
+	twice, info := connect.NewClientContext(t.Context())
+	info.RequestHeader().Add(AccountHeader, generation)
+	info.RequestHeader().Add(AccountHeader, generation)
+	legacy, info := connect.NewClientContext(t.Context())
+	info.RequestHeader().Set("Lotsman-User", "alice")
 	for name, ctx := range map[string]context.Context{
 		"no header":    t.Context(),
 		"empty":        as(t.Context(), ""),
 		"unknown user": as(t.Context(), "mallory"),
-		"two headers":  twice(t.Context()),
+		"two headers":  twice,
+		"legacy name":  legacy,
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := self.Get(ctx, &lotsmanv1.GetSelfRequest{})
@@ -299,12 +319,12 @@ func newUserSource(users *controltest.Users, st daemon.Status) *fakeSource {
 func TestUserSelfService(t *testing.T) {
 	users := controltest.NewUsers(t)
 	ops, self := userClients(newUserSource(users, daemon.Status{}))
-	alice, bob := as(t.Context(), "alice"), as(t.Context(), "bob")
 	bobsPeer, err := ops.AddDevice(t.Context(), &lotsmanv1.AddDeviceRequest{User: "bob", Device: "phone"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	users.St.CreateUser("alice")
+	alice, bob := linkedContext(t, users, "alice"), linkedContext(t, users, "bob")
 
 	phone, err := self.AddDevice(alice, &lotsmanv1.AddSelfDeviceRequest{Device: "phone"})
 	if err != nil {
@@ -391,7 +411,7 @@ func TestUserSelfRights(t *testing.T) {
 			}
 			users.St.AddPeer("alice", "phone", policy.DefaultRoute(), controltest.Subnet)
 			_, self := userClients(newUserSource(users, daemon.Status{}))
-			alice := as(t.Context(), "alice")
+			alice := linkedContext(t, users, "alice")
 
 			check := func(what string, err error) {
 				t.Helper()
@@ -428,7 +448,7 @@ func TestUserSelfHidesProviders(t *testing.T) {
 	providers := policy.Route{Strict: true, Countries: []policy.Country{{Geo: "NL", Providers: []string{"beta"}}, {Geo: "DE"}}}
 	users.St.AddPeer("alice", "phone", providers, controltest.Subnet)
 	_, self := userClients(newUserSource(users, daemon.Status{}))
-	got, err := self.Get(as(t.Context(), "alice"), &lotsmanv1.GetSelfRequest{})
+	got, err := self.Get(linkedContext(t, users, "alice"), &lotsmanv1.GetSelfRequest{})
 	if err != nil || len(got.Devices) != 1 || !cmp.Equal(got.Devices[0].Route, route(false, true, "NL", "DE"), protocmp.Transform()) {
 		t.Errorf("Get = %v, %v; want the route without providers", got, err)
 	}
@@ -442,7 +462,7 @@ func TestUserSelfMaxDevices(t *testing.T) {
 	users.Limit = 2
 	users.St.CreateUser("alice")
 	_, self := userClients(newUserSource(users, daemon.Status{}))
-	alice := as(t.Context(), "alice")
+	alice := linkedContext(t, users, "alice")
 	for _, d := range []string{"phone", "laptop"} {
 		if _, err := self.AddDevice(alice, &lotsmanv1.AddSelfDeviceRequest{Device: d}); err != nil {
 			t.Fatal(err)
@@ -465,10 +485,11 @@ func TestUserSelfMaxDevices(t *testing.T) {
 
 	// Concurrent adds cannot pass the limit together.
 	users.St.CreateUser("bob")
+	bob := linkedGeneration(t, users, "bob")
 	var wg sync.WaitGroup
 	for i := range 6 {
 		wg.Go(func() {
-			self.AddDevice(as(t.Context(), "bob"), &lotsmanv1.AddSelfDeviceRequest{Device: "d" + strconv.Itoa(i)})
+			self.AddDevice(as(t.Context(), bob), &lotsmanv1.AddSelfDeviceRequest{Device: "d" + strconv.Itoa(i)})
 		})
 	}
 	wg.Wait()
@@ -486,7 +507,7 @@ func TestUserSelfMaxDevicesZero(t *testing.T) {
 	if _, err := ops.AddDevice(t.Context(), &lotsmanv1.AddDeviceRequest{User: "alice", Device: "phone"}); err != nil {
 		t.Fatalf("the operator with max_devices 0: %v", err)
 	}
-	alice := as(t.Context(), "alice")
+	alice := linkedContext(t, users, "alice")
 	_, err := self.AddDevice(alice, &lotsmanv1.AddSelfDeviceRequest{Device: "laptop"})
 	wantCode(t, "a new device", err, connect.CodePermissionDenied)
 	if peers, _ := users.St.UserPeers("alice"); len(peers) != 1 {
@@ -512,8 +533,9 @@ func TestUserSelfAddRateLimit(t *testing.T) {
 	s := connect.NewServer()
 	lotsmanv1connect.RegisterUserSelfServiceHandler(s, svc)
 	self := lotsmanv1connect.NewUserSelfServiceClient(connect.NewClient(connectinprocess.New(s)))
+	contexts := map[string]context.Context{"alice": linkedContext(t, users, "alice"), "bob": linkedContext(t, users, "bob")}
 	add := func(user, device string) error {
-		_, err := self.AddDevice(as(t.Context(), user), &lotsmanv1.AddSelfDeviceRequest{Device: device})
+		_, err := self.AddDevice(contexts[user], &lotsmanv1.AddSelfDeviceRequest{Device: device})
 		return err
 	}
 	for i := range AddBurst {
@@ -542,7 +564,7 @@ func TestResolveLink(t *testing.T) {
 	token, _ := users.St.IssueLink("alice")
 	_, self := userClients(newUserSource(users, daemon.Status{}))
 	res, err := self.ResolveLink(t.Context(), &lotsmanv1.ResolveLinkRequest{Token: token})
-	if err != nil || res.User != "alice" {
+	if err != nil || res.GetUser() != "alice" || res.GetAccount() == "" {
 		t.Errorf("ResolveLink = %v, %v", res, err)
 	}
 	users.St.IssueLink("alice") // rotates
@@ -638,7 +660,9 @@ func trafficSnapshot(now time.Time, peers map[int64]uint64, upstreams map[string
 // The user's Watch streams their view, and ends once they are removed.
 func TestUserSelfWatch(t *testing.T) {
 	users := controltest.NewUsers(t)
-	users.St.CreateUser("alice")
+	if _, err := users.St.AddUserPeer("alice", "phone", policy.DefaultRoute(), controltest.Subnet); err != nil {
+		t.Fatal(err)
+	}
 	src := newUserSource(users, daemon.Status{
 		Upstreams: []daemon.UpstreamStatus{{Name: "nl", Kind: "awg", Geo: "NL", Provider: "acme"}},
 		Peers: []daemon.PeerStatus{
@@ -647,7 +671,8 @@ func TestUserSelfWatch(t *testing.T) {
 		},
 	})
 	_, self := userClients(src)
-	stream, err := self.Watch(as(t.Context(), "alice"), &lotsmanv1.WatchStatusRequest{})
+	alice := linkedContext(t, users, "alice")
+	stream, err := self.Watch(alice, &lotsmanv1.WatchStatusRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -663,9 +688,24 @@ func TestUserSelfWatch(t *testing.T) {
 	if next, err := stream.Receive(); err != nil || len(next.Upstreams) != 1 || next.Upstreams[0].Provider != "" {
 		t.Errorf("the snapshot after hiding providers: %v, %v", next, err)
 	}
-	users.St.DeleteUser("alice")
+	if err := users.St.DeleteUser("alice"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := users.St.CreateUser("alice"); err != nil {
+		t.Fatal(err)
+	}
 	_, err = stream.Receive()
-	wantCode(t, "Watch after the user's removal", err, connect.CodeUnauthenticated)
+	wantCode(t, "Watch after the user's replacement", err, connect.CodeUnauthenticated)
+	_, err = self.Get(alice, &lotsmanv1.GetSelfRequest{})
+	wantCode(t, "cached account after replacement", err, connect.CodeUnauthenticated)
+	replacement, err := self.Watch(linkedContext(t, users, "alice"), &lotsmanv1.WatchStatusRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer replacement.Close()
+	if msg, err := replacement.Receive(); err != nil || len(msg.Peers) != 0 {
+		t.Errorf("replacement account with stale daemon status: %v, %v", msg, err)
+	}
 }
 
 // A user's history covers the upstreams their Watch shows (their exits, and
@@ -688,7 +728,7 @@ func TestUserSelfHistory(t *testing.T) {
 	}}}
 	src.HistorySource = f
 	_, self := userClients(src)
-	alice := as(t.Context(), "alice")
+	alice := linkedContext(t, users, "alice")
 	req := func(name string) *lotsmanv1.HistoryRequest {
 		return &lotsmanv1.HistoryRequest{Name: name, From: timestamppb.New(t0), To: timestamppb.New(t1)}
 	}

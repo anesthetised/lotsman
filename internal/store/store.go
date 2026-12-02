@@ -489,16 +489,22 @@ func queryUsers(q querier, clause string, args ...any) ([]User, error) {
 // ErrExists if they have a device of that name. The caller validates the
 // route against the upstreams.
 func (s *Store) AddPeer(user, device string, route policy.Route, subnet netip.Prefix) (Peer, error) {
-	return s.addPeer(user, device, route, subnet, false)
+	return s.addPeer(user, device, route, subnet, false, nil)
 }
 
 // AddUserPeer is AddPeer for a user that may not exist yet: the user and the
 // peer are created in one transaction, so a failed allocation leaves no user.
 func (s *Store) AddUserPeer(user, device string, route policy.Route, subnet netip.Prefix) (Peer, error) {
-	return s.addPeer(user, device, route, subnet, true)
+	return s.addPeer(user, device, route, subnet, true, nil)
 }
 
-func (s *Store) addPeer(user, device string, route policy.Route, subnet netip.Prefix, createUser bool) (Peer, error) {
+// AddAccountPeer checks the account generation in the transaction that creates
+// its device, including when a deletion races a request already in progress.
+func (s *Store) AddAccountPeer(account LinkAccount, device string, route policy.Route, subnet netip.Prefix) (Peer, error) {
+	return s.addPeer(account.Name, device, route, subnet, false, &account)
+}
+
+func (s *Store) addPeer(user, device string, route policy.Route, subnet netip.Prefix, createUser bool, account *LinkAccount) (Peer, error) {
 	priv, err := awgconf.GeneratePrivateKey()
 	if err != nil {
 		return Peer{}, err
@@ -519,7 +525,16 @@ func (s *Store) addPeer(user, device string, route policy.Route, subnet netip.Pr
 			return Peer{}, err
 		}
 	}
-	userID, err := userID(tx, user)
+	var ownerID int64
+	if account == nil {
+		ownerID, err = userID(tx, user)
+	} else {
+		err = tx.QueryRow("SELECT id FROM users WHERE name = ? AND id = ("+accountUserID+")",
+			user, account.Generation).Scan(&ownerID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return Peer{}, ErrNotFound
+		}
+	}
 	if err != nil {
 		return Peer{}, err
 	}
@@ -532,7 +547,7 @@ func (s *Store) addPeer(user, device string, route policy.Route, subnet netip.Pr
 		return Peer{}, ErrSubnetFull
 	}
 	res, err := tx.Exec(`INSERT INTO peers (user_id, device, route, private_key, public_key, ip, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		userID, device, string(routeJSON), priv.String(), priv.Public().String(), ip.String(), now.Format(time.RFC3339))
+		ownerID, device, string(routeJSON), priv.String(), priv.Public().String(), ip.String(), now.Format(time.RFC3339))
 	if err != nil {
 		if isUnique(err) {
 			return Peer{}, ErrExists
@@ -550,24 +565,38 @@ func (s *Store) addPeer(user, device string, route policy.Route, subnet netip.Pr
 // there is no such device. The key and the address stay, so the client
 // config does too.
 func (s *Store) SetRoute(user, device string, route policy.Route) (Peer, error) {
+	p, err := s.Peer(user, device)
+	if err != nil {
+		return Peer{}, err
+	}
+	return s.SetPeerRoute(p, route)
+}
+
+// SetPeerRoute updates the selected peer by its never-reused ID.
+func (s *Store) SetPeerRoute(p Peer, route policy.Route) (Peer, error) {
 	routeJSON, err := json.Marshal(route)
 	if err != nil {
 		return Peer{}, err
 	}
-	res, err := s.db.Exec(`UPDATE peers SET route = ? WHERE device = ? AND user_id = (SELECT id FROM users WHERE name = ?)`,
-		string(routeJSON), device, user)
-	if err != nil {
+	if err := changed(s.db.Exec(`UPDATE peers SET route = ? WHERE id = ?`, string(routeJSON), p.ID)); err != nil {
 		return Peer{}, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return Peer{}, ErrNotFound
-	}
-	return s.Peer(user, device)
+	p.Route = route
+	return p, nil
 }
 
 // DeletePeer removes one of the user's devices.
 func (s *Store) DeletePeer(user, device string) error {
-	res, err := s.db.Exec(`DELETE FROM peers WHERE device = ? AND user_id = (SELECT id FROM users WHERE name = ?)`, device, user)
+	return changed(s.db.Exec(`DELETE FROM peers WHERE device = ? AND user_id = (SELECT id FROM users WHERE name = ?)`, device, user))
+}
+
+// DeletePeerByID removes only the selected peer, even if its owner or device
+// name has since been reused.
+func (s *Store) DeletePeerByID(id int64) error {
+	return changed(s.db.Exec(`DELETE FROM peers WHERE id = ?`, id))
+}
+
+func changed(res sql.Result, err error) error {
 	if err != nil {
 		return err
 	}

@@ -111,3 +111,6 @@ func (d *Daemon) apply(what string) {
 		d.log.Error("reconcile after "+what, "err", err)
 	}
 }
+
+// ApplyDeviceChanges reconciles a committed self-service device change.
+func (d *Daemon) ApplyDeviceChanges() { d.apply("changing an account's devices") }

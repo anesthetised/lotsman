@@ -92,3 +92,5 @@ func (u *Users) apply(err error) error {
 	}
 	return err
 }
+
+func (u *Users) ApplyDeviceChanges() { u.apply(nil) }
