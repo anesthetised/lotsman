@@ -243,7 +243,11 @@ once as `upstream is not running, will retry every health round`, and `upstream 
 recovery. A failed dataplane update is retried the same way. Clients whose upstream was removed are
 blocked for a moment and rerouted on the same pass. `listen`, `subnet` and `state_dir` cannot change
 live; a reload that touches them is rejected as a whole and logged. A config that fails validation is
-logged and ignored. A changed client MTU only reaches clients that re-import their config.
+logged and ignored. When the dataplane accepts the available upstreams, the panel and live
+status report their applied MTU, even if a provider could not be opened. A failed dataplane
+update keeps the previous MTU until a retry succeeds. The local `device add` and `device show`
+commands calculate the MTU from the upstream files on disk. A changed client MTU only reaches
+clients that re-import their config.
 
 If route cleanup fails, the daemon logs the error and retries on subsequent reconciliations.
 It retains the previous assignment in status until cleanup succeeds, and finishes removing old

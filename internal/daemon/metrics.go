@@ -99,7 +99,7 @@ func (d *Daemon) daemonMetrics() []metrics.Sample {
 
 	out := []metrics.Sample{
 		sample("lotsman_build_info", 1, metrics.Label{Name: "version", Value: d.version}),
-		sample("lotsman_client_mtu", float64(d.clientMTU())),
+		sample("lotsman_client_mtu", float64(d.appliedClientMTU)),
 		sample("lotsman_reloads_total", float64(d.reloads[0]), metrics.Label{Name: "result", Value: "ok"}),
 		sample("lotsman_reloads_total", float64(d.reloads[1]), metrics.Label{Name: "result", Value: "error"}),
 		sample("lotsman_firewall_repairs_total", float64(d.repairs)),

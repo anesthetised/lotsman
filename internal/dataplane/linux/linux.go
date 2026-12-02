@@ -97,9 +97,6 @@ func (d *Dataplane) SetUpstreams(ups []dataplane.Interface, mtu int) error {
 	if err != nil {
 		return err
 	}
-	if err := netlink.LinkSetMTU(link, mtu); err != nil {
-		return fmt.Errorf("mtu on %s: %w", d.down, err)
-	}
 	if err := d.allocateTables(ups); err != nil {
 		return err
 	}
@@ -117,7 +114,15 @@ func (d *Dataplane) SetUpstreams(ups []dataplane.Interface, mtu int) error {
 	if err := d.setUpstreamSets(ups); err != nil {
 		return err
 	}
-	return d.configureUpstreams(ups)
+	if err := d.configureUpstreams(ups); err != nil {
+		return err
+	}
+	// The daemon keeps advertising the previous MTU if an update fails.
+	// Change the downstream MTU only once the upstream set is installed.
+	if err := netlink.LinkSetMTU(link, mtu); err != nil {
+		return fmt.Errorf("mtu on %s: %w", d.down, err)
+	}
+	return nil
 }
 
 // Reserve the marks so the firewall can protect every incoming interface

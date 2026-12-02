@@ -91,8 +91,10 @@ that budget down to a multiple of 16. Proxy upstreams contribute their TUN MTU.
 The 80-byte allowance covers IPv6 (40), UDP (8), WireGuard transport header (16), and Poly1305
 tag (16). Both AWG hops assume a 1500-byte outer path and use the IPv6 allowance for either
 address family. Random trailers depend on the datagrams exchanged with the peer.
-Lotsman sets the resulting MTU on `lm0` and writes it into client configs. nftables also clamps
-TCP MSS to the route MTU.
+Lotsman sets the resulting MTU on `lm0` and the daemon writes that applied value into client
+configs. At startup, before the first dataplane setup, the daemon reports the downstream limit.
+On reload it keeps reporting the last applied MTU until the dataplane accepts an update.
+nftables also clamps TCP MSS to the route MTU.
 
 ## Forwarding authorization and shutdown
 

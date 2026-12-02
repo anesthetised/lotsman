@@ -115,6 +115,8 @@ type Daemon struct {
 	ready          chan struct{}              // closed after the first reconcile
 	rounds         chan struct{}              // one pending token once a round has finished since Rounds was last read
 
+	appliedClientMTU int // downstream-only limit until setup, then the last successful dataplane MTU
+
 	transfers         map[*Upstream]*transferState // throughput health while health.transfer is set
 	speeds            map[*Upstream]*speedState    // speed tests while health.speed is set
 	incidents         map[incidentKey]*openIncident
@@ -143,6 +145,7 @@ func New(d Deps) *Daemon {
 		version: d.Version, cfg: d.Config, id: d.Identity, store: d.Store, dp: d.Dataplane, newTUN: d.NewTUN,
 		probe: d.Probe, probeDNS: d.ProbeDNS, transfer: d.Transfer, upload: d.Upload, runProxy: runProxy, log: d.Log,
 		interfaceCounters: d.Counters, hostReader: d.Host,
+		appliedClientMTU: mtu.Client(d.Identity.Params.S4, nil),
 
 		assignments:     map[netip.Addr]string{},
 		exitRights:      map[netip.Addr][]string{},
@@ -168,14 +171,16 @@ func New(d Deps) *Daemon {
 	}
 }
 
-// ClientMTU is what every issued client config carries.
+// ClientMTU is what the daemon writes into client configs. If a reload only
+// opens some providers, it advertises their MTU once that set is applied.
+// A failed dataplane update leaves the previous MTU in effect until a retry.
 func (d *Daemon) ClientMTU() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.clientMTU()
+	return d.appliedClientMTU
 }
 
-func (d *Daemon) clientMTU() int {
+func (d *Daemon) desiredClientMTU() int {
 	var ups []mtu.Upstream
 	for _, u := range d.ups {
 		ups = append(ups, u.MTULimit())
@@ -324,9 +329,11 @@ func (d *Daemon) setup(ups []*Upstream, noKey map[string]error) error {
 	metricsAddr, _ := netip.ParseAddrPort(d.cfg.Metrics.Listen) // validated by config; zero when unset
 	// Set before Setup: a failed Setup may have changed the host too.
 	d.dpSetUp = true
-	if err := d.dp.Setup(dataplane.Interface{Name: d.down.Name(), Addr: Gateway(d.cfg)}, d.interfaces(), d.clientMTU(), metricsAddr); err != nil {
+	clientMTU := d.desiredClientMTU()
+	if err := d.dp.Setup(dataplane.Interface{Name: d.down.Name(), Addr: Gateway(d.cfg)}, d.interfaces(), clientMTU, metricsAddr); err != nil {
 		return fmt.Errorf("dataplane setup: %w", err)
 	}
+	d.appliedClientMTU = clientMTU
 	return nil
 }
 
@@ -608,7 +615,7 @@ func (d *Daemon) Reload(ctx context.Context, cfg *config.Config) error {
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.log.Info("configuration reloaded", "upstreams", len(d.ups), "client_mtu", d.clientMTU())
+	d.log.Info("configuration reloaded", "upstreams", len(d.ups), "client_mtu", d.appliedClientMTU)
 	select {
 	case d.wake <- struct{}{}:
 	default:
@@ -805,11 +812,13 @@ func (d *Daemon) activate() []error {
 	fresh := d.dpStale
 	if fresh {
 		key := failure{"dataplane", ""}
-		if err := d.dp.SetUpstreams(d.interfaces(), d.clientMTU()); err != nil {
+		clientMTU := d.desiredClientMTU()
+		if err := d.dp.SetUpstreams(d.interfaces(), clientMTU); err != nil {
 			d.fail(key, "dataplane upstreams not applied, new upstreams stay down and will be retried every health round", err)
 			d.mu.Unlock()
 			return []error{fmt.Errorf("dataplane: %w", err)}
 		}
+		d.appliedClientMTU = clientMTU
 		if _, failed := d.failures[key]; failed {
 			d.log.Info("dataplane upstreams applied")
 			delete(d.failures, key)

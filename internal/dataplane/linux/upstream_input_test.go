@@ -39,8 +39,15 @@ func TestUpstreamHostInput(t *testing.T) {
 				if err := d.Setup(down, nil, 1380, packetMetrics); err != nil {
 					t.Fatal(err)
 				}
-				if err := d.SetUpstreams(append(ups, missing), 1380); err == nil {
+				if err := d.SetUpstreams(append(ups, missing), 1280); err == nil {
 					t.Fatal("expected missing link error")
+				}
+				link, err := net.InterfaceByName(down.Name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if link.MTU != 1380 {
+					t.Errorf("MTU after failed reload = %d, want the previous 1380", link.MTU)
 				}
 			default:
 				if err := d.Setup(down, ups, 1380, packetMetrics); err != nil {
