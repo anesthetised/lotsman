@@ -97,6 +97,16 @@ test("the user page shows live speed, devices, their exits now and the exits in 
   expect(overflow).toBeLessThanOrEqual(0);
 });
 
+test("a device's card lists its recent changes of exit in plain words", async ({ page }) => {
+  await page.goto(link);
+  const phone = await openCard(page, "phone");
+  const log = phone.getByRole("region", { name: "Recent exit changes" });
+  await expect(log.getByRole("listitem")).toHaveCount(2);
+  await expect(log.getByRole("listitem").first()).toContainText("A preferred exit is back");
+  await expect(log.getByRole("listitem").nth(1)).toContainText("The previous exit stopped working");
+  await expect(log.getByRole("listitem").first()).toContainText("Latvia");
+});
+
 test("every control is a large touch target", async ({ page }) => {
   await page.goto(link);
   await expect(page.getByRole("heading", { name: "Hello, alice" })).toBeVisible();

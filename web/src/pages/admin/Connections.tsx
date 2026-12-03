@@ -13,6 +13,7 @@ import type { PeerStatus } from "../../gen/lotsman/v1/status_pb";
 import { useI18n } from "../../i18n";
 import { useConsoleI18n } from "../../i18n/console";
 import { LiveError } from "../LiveError";
+import { devicePath } from "./devices";
 import { ConnectionFilter, FilterChips, type Filter } from "./ConnectionFilter";
 import { connectionKey, type SortKey, sortConnections } from "./connectionSort";
 
@@ -135,7 +136,11 @@ function ConnectionTable(props: { peerIds: readonly string[]; peers: ReadonlyMap
               <For each={rows()} keyed={connectionKey}>
                 {(c) => (
                   <tr class="border-t border-line">
-                    <td class="px-3 py-1">{peerName(c())}</td>
+                    <td class="px-3 py-1">
+                      <a href={devicePath(c().peerId)} class="underline decoration-line underline-offset-4 hover:decoration-current">
+                        {peerName(c())}
+                      </a>
+                    </td>
                     <td class="px-3 py-1">{protocols[c().protocol]}</td>
                     <td class="px-3 py-1 font-mono text-xs">{c().source}</td>
                     <td class="px-3 py-1 font-mono text-xs">{c().destination}</td>

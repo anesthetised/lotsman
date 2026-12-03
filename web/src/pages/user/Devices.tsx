@@ -2,7 +2,7 @@
 // the way to remove it.
 
 import { durationMs, timestampDate } from "@bufbuild/protobuf/wkt";
-import { createEffect, createSignal, For, Show } from "solid-js";
+import { createEffect, createSignal, Errored, For, Loading, Show } from "solid-js";
 import { num } from "../../api/live";
 import type { UpstreamStatus } from "../../gen/lotsman/v1/status_pb";
 import type { Device, Route } from "../../gen/lotsman/v1/user_pb";
@@ -14,6 +14,7 @@ import { RouteEditor } from "../RouteEditor";
 import { stateLabel, stateLevel } from "../upstream";
 import { ConfigView, PeerConfig } from "./ConfigView";
 import { useUser } from "./context";
+import { RouteLog } from "./RouteLog";
 import { type Failure, failureText } from "./errors";
 import { FailureAlert } from "./FailureAlert";
 import { touch, touchButton } from "./touch";
@@ -141,6 +142,11 @@ function DeviceCard(props: { device: Device }) {
               apply={apply}
             />
           </section>
+          <Errored fallback={() => null}>
+            <Loading fallback={null}>
+              <RouteLog peerId={props.device.peerId} heading={`route-log-${props.device.peerId}`} />
+            </Loading>
+          </Errored>
           <div class="flex flex-wrap gap-2 border-t border-line pt-3">
             <button type="button" class={touchButton("secondary")} aria-expanded={open() ? "true" : "false"} aria-controls={panel()} onClick={() => setOpen(!open())}>
               {open() ? t.user.config.hide : t.user.config.show}

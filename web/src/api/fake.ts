@@ -6,7 +6,7 @@ import { create } from "@bufbuild/protobuf";
 import { type Duration, durationMs, timestampMs } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, createRouterTransport, type Interceptor, type Transport } from "@connectrpc/connect";
 import { type ConnectionSnapshot, ConnectionService } from "../gen/lotsman/v1/connection_pb";
-import { type HistoryRequest, HistoryService } from "../gen/lotsman/v1/history_pb";
+import { type HistoryRequest, HistoryService, type RouteChangesRequest } from "../gen/lotsman/v1/history_pb";
 import { HostService } from "../gen/lotsman/v1/host_pb";
 import { IncidentService } from "../gen/lotsman/v1/incident_pb";
 import { StatusService, TrafficSchema } from "../gen/lotsman/v1/status_pb";
@@ -39,6 +39,14 @@ export function createFakeTransport(options: FakeOptions = {}): Transport {
     const from = req.from ? timestampMs(req.from) : to - 7 * DAY;
     const res = allowed ? sim.history(kind, req.name, from, to, req.step ? durationMs(req.step) : 0) : undefined;
     if (!res) throw new ConnectError(`no ${kind} ${req.name}`, Code.NotFound);
+    return res;
+  };
+
+  const routeChanges = (req: RouteChangesRequest, allowed = true) => {
+    const to = req.to ? timestampMs(req.to) : clock();
+    const from = req.from ? timestampMs(req.from) : to - 7 * DAY;
+    const res = allowed ? sim.routeChanges(req.peerId, from, to) : undefined;
+    if (!res) throw new ConnectError(`no peer ${req.peerId}`, Code.NotFound);
     return res;
   };
 
@@ -93,10 +101,11 @@ export function createFakeTransport(options: FakeOptions = {}): Transport {
       issueLink: (req) => (operator(), { token: sim.issueLink(req.user) }),
       revokeLink: (req) => (operator(), sim.revokeLink(req.user), {}),
     });
-    service(UserSelfService, createSelfService(sim, clock, watch, history, options.self));
+    service(UserSelfService, createSelfService(sim, clock, watch, history, routeChanges, options.self));
     service(HistoryService, {
       upstream: (req) => (operator(), history("upstream", req)),
       peer: (req) => (operator(), history("peer", req)),
+      routeChanges: (req) => (operator(), routeChanges(req)),
     });
     service(HostService, {
       watch: (req, ctx) => {

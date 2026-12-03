@@ -15,6 +15,7 @@ export const Router = createRouter({
         { path: "/", component: lazy(() => import("./pages/admin/Overview")) },
         { path: "/upstreams/:name", component: lazy(() => import("./pages/admin/UpstreamDetail")) },
         { path: "/users", component: lazy(() => import("./pages/admin/Users")) },
+        { path: "/devices/:peerId", component: lazy(() => import("./pages/admin/DeviceDiagnostics")) },
         { path: "/users/:name", component: lazy(() => import("./pages/admin/UserDetail")) },
         { path: "/connections", component: lazy(() => import("./pages/admin/Connections")) },
         { path: "/server", component: lazy(() => import("./pages/admin/Server")) },

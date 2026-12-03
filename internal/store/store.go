@@ -222,6 +222,20 @@ var migrations = []string{
 		tx_bytes    INTEGER NOT NULL,
 		rss         INTEGER NOT NULL
 	) WITHOUT ROWID;`,
+	// Device diagnostics: the share of each minute a device had a recent
+	// handshake (NULL in rows written before), and a log of every change of
+	// a device's exit with its reason (see route_changes.go).
+	`ALTER TABLE peer_samples ADD COLUMN online REAL;
+	ALTER TABLE peer_hour_samples ADD COLUMN online REAL;
+	CREATE TABLE route_changes (
+		id            INTEGER PRIMARY KEY,
+		peer_id       INTEGER NOT NULL,
+		ts            INTEGER NOT NULL,
+		from_upstream TEXT NOT NULL,
+		to_upstream   TEXT NOT NULL,
+		reason        TEXT NOT NULL
+	);
+	CREATE INDEX route_changes_peer ON route_changes (peer_id, ts);`,
 }
 
 type User struct {

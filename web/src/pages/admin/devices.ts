@@ -4,6 +4,11 @@
 import type { Rights } from "../../gen/lotsman/v1/user_pb";
 import type { ConsoleDict } from "../../i18n/console.en";
 
+/** The console page that diagnoses one device over time. */
+export function devicePath(peerId: string): string {
+  return `/admin/devices/${encodeURIComponent(peerId)}`;
+}
+
 /** The console page of a user. */
 export function userPath(name: string): string {
   return `/admin/users/${encodeURIComponent(name)}`;

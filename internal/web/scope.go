@@ -41,8 +41,9 @@ var Scopes = map[string]Scope{
 	lotsmanv1connect.StatusServiceWatchProcedure:              Operator,
 	lotsmanv1connect.StatusServiceReportOutlineUsageProcedure: Internal,
 
-	lotsmanv1connect.HistoryServiceUpstreamProcedure: Operator,
-	lotsmanv1connect.HistoryServicePeerProcedure:     Operator,
+	lotsmanv1connect.HistoryServiceUpstreamProcedure:     Operator,
+	lotsmanv1connect.HistoryServicePeerProcedure:         Operator,
+	lotsmanv1connect.HistoryServiceRouteChangesProcedure: Operator,
 
 	lotsmanv1connect.HostServiceWatchProcedure:   Operator,
 	lotsmanv1connect.HostServiceHistoryProcedure: Operator,
@@ -71,6 +72,7 @@ var Scopes = map[string]Scope{
 	lotsmanv1connect.UserSelfServiceRemoveDeviceProcedure:    User,
 	lotsmanv1connect.UserSelfServiceGetConfigProcedure:       User,
 	lotsmanv1connect.UserSelfServiceUpstreamHistoryProcedure: User,
+	lotsmanv1connect.UserSelfServiceRouteChangesProcedure:    User,
 	lotsmanv1connect.UserSelfServicePeerHistoryProcedure:     User,
 }
 

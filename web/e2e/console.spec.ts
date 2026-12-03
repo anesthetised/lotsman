@@ -270,6 +270,47 @@ test("the connections table updates live, sorts and filters by users and devices
   await noSidewaysScroll(page);
 });
 
+test("a device's diagnostics: lanes, a picked moment in the address, and its changes of exit", async ({ page }) => {
+  await page.goto("/admin/users/alice");
+  await page.getByRole("region", { name: "Devices" }).getByRole("link", { name: "Diagnostics alice/phone" }).click();
+  await expect(page).toHaveURL("/admin/devices/peer-1");
+  await expect(page.getByRole("heading", { level: 1, name: "alice / phone" })).toBeVisible();
+
+  const lanes = page.getByRole("region", { name: "Timeline" });
+  await expect(lanes.locator("canvas")).toHaveCount(3); // rate, exit, exit health; no incidents on lv-1
+  await expect(lanes.getByText("lv-1 (Latvia)")).toBeVisible();
+
+  // The fake moved the device off its exit 90 minutes ago and back 12 minutes later.
+  const changes = page.getByRole("table", { name: "Changes of exit" });
+  await expect(changes.getByRole("row")).toHaveCount(3);
+  await expect(changes.getByRole("row").nth(2)).toContainText("The previous exit stopped answering its probes");
+  await expect(changes.getByRole("row").nth(1)).toContainText("A preferred or faster exit became available");
+
+  // Picking the first change sums up that moment and keeps it in the address.
+  const moment = page.getByRole("region", { name: /^At / });
+  await expect(page.getByText("Click a chart above to pick a moment.")).toBeVisible();
+  await changes.getByRole("row").nth(2).getByRole("button").click();
+  await expect(page).toHaveURL(/\/admin\/devices\/peer-1\?at=\d+$/);
+  await expect(moment).toContainText("lv-2 (Latvia)");
+  await expect(moment).toContainText("The previous exit stopped answering its probes");
+  // The fake's made-up log moves with its clock on a reload, so only the moment is compared.
+  const heading = await moment.getByRole("heading").textContent();
+  await page.reload();
+  await expect(moment.getByRole("heading")).toHaveText(heading!);
+
+  // A click on a chart picks a moment too.
+  const before = page.url();
+  await lanes.locator(".u-over").first().click({ position: { x: 300, y: 40 } });
+  await expect(page).not.toHaveURL(before);
+
+  // Another window drops the moment.
+  await page.getByRole("button", { name: /Window/ }).click();
+  await page.getByRole("menuitemradio", { name: "1 hour" }).click();
+  await expect(page).toHaveURL("/admin/devices/peer-1?range=1h");
+  await expect(page.getByText("The exit did not change in this window.")).toBeVisible();
+  await noSidewaysScroll(page);
+});
+
 test("a device's connections open from its user's page", async ({ page }) => {
   await page.goto("/admin/users/bob");
   await page.getByRole("region", { name: "Devices" }).getByRole("link", { name: "Connections bob/phone" }).click();

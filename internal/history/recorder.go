@@ -56,6 +56,7 @@ type Recorder struct {
 
 	peers     map[int64]*traffic.Counter
 	upstreams map[string]*upstreamMinute
+	online    map[int64]*[2]int // peer → {readings, readings that found it online} in the minute
 }
 
 // upstreamMinute is what one upstream did so far in the minute.
@@ -161,12 +162,39 @@ func (r *Recorder) finish() Batch {
 		b.Upstreams = append(b.Upstreams, s)
 	}
 	for id, c := range r.peers {
-		b.Peers = append(b.Peers, store.PeerSample{PeerID: id, Down: c.Down, Up: c.Up})
+		p := store.PeerSample{PeerID: id, Down: c.Down, Up: c.Up}
+		if o := r.online[id]; o != nil && o[0] > 0 {
+			p.Online, p.OnlineKnown = float64(o[1])/float64(o[0]), true
+		}
+		b.Peers = append(b.Peers, p)
 	}
 	slices.SortFunc(b.Upstreams, func(a, b store.UpstreamSample) int { return cmp.Compare(a.Name, b.Name) })
 	slices.SortFunc(b.Peers, func(a, b store.PeerSample) int { return cmp.Compare(a.PeerID, b.PeerID) })
-	r.peers, r.upstreams = map[int64]*traffic.Counter{}, map[string]*upstreamMinute{}
+	r.peers, r.upstreams, r.online = map[int64]*traffic.Counter{}, map[string]*upstreamMinute{}, nil
 	return b
+}
+
+// ObserveOnline folds in which peers had a recent handshake at the reading
+// Observe just took, into the minute that reading belongs to. A peer gets an
+// online share only in a minute it also has traffic readings for.
+func (r *Recorder) ObserveOnline(online map[int64]bool) {
+	if r.minute.IsZero() {
+		return
+	}
+	if r.online == nil {
+		r.online = map[int64]*[2]int{}
+	}
+	for id, on := range online {
+		o := r.online[id]
+		if o == nil {
+			o = &[2]int{}
+			r.online[id] = o
+		}
+		o[0]++
+		if on {
+			o[1]++
+		}
+	}
 }
 
 func counter(t traffic.Traffic) traffic.Counter {

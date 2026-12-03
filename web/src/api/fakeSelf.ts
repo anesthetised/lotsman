@@ -5,7 +5,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError, type HandlerContext, type ServiceImpl, type Transport } from "@connectrpc/connect";
-import { type HistoryRequest, type HistoryResponse, HistoryResponseSchema, SampleSchema } from "../gen/lotsman/v1/history_pb";
+import { type HistoryRequest, type HistoryResponse, HistoryResponseSchema, type RouteChangesRequest, type RouteChangesResponse, SampleSchema } from "../gen/lotsman/v1/history_pb";
 import type { Duration } from "@bufbuild/protobuf/wkt";
 import type { StatusSnapshot } from "../gen/lotsman/v1/status_pb";
 import { DeviceConfigSchema, type Route } from "../gen/lotsman/v1/user_pb";
@@ -70,6 +70,7 @@ export function createSelfService(
   clock: () => number,
   watch: (every: Duration | undefined, signal: AbortSignal, snapshot: () => StatusSnapshot) => AsyncIterable<StatusSnapshot>,
   history: (kind: "upstream" | "peer", req: HistoryRequest, allowed: boolean) => HistoryResponse,
+  routeChanges: (req: RouteChangesRequest, allowed: boolean) => RouteChangesResponse,
   options: FakeSelfOptions = {},
 ): Partial<ServiceImpl<typeof UserSelfService>> {
   const burst = options.addBurst ?? 10;
@@ -166,6 +167,10 @@ export function createSelfService(
     peerHistory: (req, ctx) => {
       const { user } = acting(ctx);
       return history("peer", req, sim.ownerOf(req.name) === user);
+    },
+    routeChanges: (req, ctx) => {
+      const { user } = acting(ctx);
+      return routeChanges(req, sim.ownerOf(req.peerId) === user);
     },
   };
 }

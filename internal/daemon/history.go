@@ -23,6 +23,22 @@ func (d *Daemon) UpstreamHealth() map[string]history.UpstreamHealth {
 	return out
 }
 
+// PeerOnline says, by peer row, whether each device on the downstream device
+// has a handshake within ActiveWindow, as of the latest traffic sample. It
+// implements history.Source with UpstreamHealth.
+func (d *Daemon) PeerOnline() map[int64]bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	now := time.Now()
+	out := make(map[int64]bool, len(d.peerSamples))
+	for id, s := range d.peerSamples {
+		if !s.unavailable {
+			out[id] = !s.handshake.IsZero() && now.Sub(s.handshake) < ActiveWindow
+		}
+	}
+	return out
+}
+
 // Retention is how long history is kept, as of the latest reload.
 func (d *Daemon) Retention() config.History { return d.config().History }
 
@@ -86,4 +102,25 @@ func (d *Daemon) PeerHistory(id int64, r history.Range) (history.Result, error) 
 		return history.Result{}, fmt.Errorf("peer history: %w", err)
 	}
 	return history.Result{Step: plan.Step, Samples: samples}, nil
+}
+
+// RouteChanges is a device's log of exit changes in the range, preceded by
+// the latest change before it: history.ErrRange for a range it cannot answer,
+// store.ErrNotFound for a device the store does not have.
+func (d *Daemon) RouteChanges(id int64, r history.Range) ([]store.RouteChange, error) {
+	plan, err := history.Resolve(r, time.Now(), d.Retention().MinuteRetention)
+	if err != nil {
+		return nil, err
+	}
+	switch known, err := d.store.HasPeer(id); {
+	case err != nil:
+		return nil, fmt.Errorf("route changes: %w", err)
+	case !known:
+		return nil, store.ErrNotFound
+	}
+	changes, err := d.store.RouteChanges(id, plan.From, plan.To)
+	if err != nil {
+		return nil, fmt.Errorf("route changes: %w", err)
+	}
+	return changes, nil
 }
