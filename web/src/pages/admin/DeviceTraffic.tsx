@@ -6,6 +6,7 @@ import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js";
 import { num } from "../../api/live";
 import type { PeerStatus } from "../../gen/lotsman/v1/status_pb";
 import { useConsoleI18n } from "../../i18n/console";
+import { devicePath } from "./devices";
 import { ChoiceMenu } from "../../ui/ChoiceMenu";
 import { LineChart } from "../../ui/LineChart";
 import { deviceColumns, type RateSample } from "./deviceRates";
@@ -135,6 +136,10 @@ export function DeviceTraffic(props: {
                             {d().peer.user}/{d().peer.device}
                           </span>
                         </label>
+                        <a href={devicePath(d().peer.peerId)} class="mb-1.5 ml-7 inline-block text-xs font-normal text-muted underline decoration-line underline-offset-4 hover:text-fg">
+                          {c.diagnostics.open}
+                          <span class="sr-only"> {d().peer.user}/{d().peer.device}</span>
+                        </a>
                       </th>
                       <td class="px-3 py-1.5">
                         <Show when={d().peer.upstream} fallback={<span class="text-muted">{c.devices.blocked}</span>}>

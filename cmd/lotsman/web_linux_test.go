@@ -77,6 +77,7 @@ func (panelSource) UpstreamHistory(string, history.Range) (history.Result, error
 func (p panelSource) PeerHistory(int64, history.Range) (history.Result, error) {
 	return p.UpstreamHistory("", history.Range{})
 }
+func (panelSource) RouteChanges(int64, history.Range) ([]store.RouteChange, error) { return nil, nil }
 
 // systemUser makes sure the system user exists, creating it with the given
 // useradd flags and removing it afterwards when the test created it.

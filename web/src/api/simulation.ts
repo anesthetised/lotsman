@@ -7,7 +7,7 @@ import { create } from "@bufbuild/protobuf";
 import { durationFromMs, timestampFromMs } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { type Connection, ConnectionSchema, type ConnectionSnapshot, ConnectionSnapshotSchema, Protocol } from "../gen/lotsman/v1/connection_pb";
-import { type HistoryResponse, HistoryResponseSchema, SampleSchema } from "../gen/lotsman/v1/history_pb";
+import { type HistoryResponse, HistoryResponseSchema, RouteChangeReason, RouteChangeSchema, type RouteChangesResponse, RouteChangesResponseSchema, SampleSchema } from "../gen/lotsman/v1/history_pb";
 import { type Incident, IncidentKind, IncidentSchema } from "../gen/lotsman/v1/incident_pb";
 import {
   type PeerStatus,
@@ -635,10 +635,40 @@ export class Simulation {
           upBytes: BigInt(Math.round(down * 0.15)),
           downRate: BigInt(Math.round(speed.down)),
           upRate: BigInt(Math.round(speed.up)),
+          // A device that ever connected was online most minutes, with an odd gap.
+          online: peer ? (!peer.connected ? 0 : h < 0.12 ? 0.2 : 1) : undefined,
         }),
       );
     }
     return create(HistoryResponseSchema, { step: durationFromMs(step), samples });
+  }
+
+  /**
+   * A device's log of exit changes in [from, to], preceded by the latest
+   * before it, as the daemon keeps it. Made up but consistent with the
+   * simulation: placed on its exit eight days ago (or when added), a blip
+   * to another exit 90 minutes ago, and a blocked device lost de-1 when it
+   * went down.
+   */
+  routeChanges(peerId: string, from: number, to: number): RouteChangesResponse | undefined {
+    const peer = this.peers.find((p) => p.id === peerId);
+    if (!peer) return undefined;
+    const now = this.clock();
+    const start = Math.max(peer.created, now - 8 * DAY);
+    const change = (t: number, fromUpstream: string, toUpstream: string, reason: RouteChangeReason) =>
+      create(RouteChangeSchema, { time: timestampFromMs(t), fromUpstream, toUpstream, reason });
+    const log = peer.upstream
+      ? [change(start, "", peer.upstream, RouteChangeReason.INITIAL)]
+      : [change(start, "", "de-1", RouteChangeReason.INITIAL), change(now - DOWN_FOR, "de-1", "", RouteChangeReason.EXIT_DOWN)];
+    if (peer.upstream && now - 90 * MINUTE > start) {
+      const other = upstreams.find((u) => u.name !== peer.upstream && u.state === UpstreamState.UP)!.name;
+      log.push(change(now - 90 * MINUTE, peer.upstream, other, RouteChangeReason.EXIT_DOWN));
+      log.push(change(now - 78 * MINUTE, other, peer.upstream, RouteChangeReason.BETTER));
+    }
+    const ms = (c: (typeof log)[number]) => Number(c.time!.seconds) * 1000;
+    const before = log.filter((c) => ms(c) < from).at(-1);
+    const inside = log.filter((c) => ms(c) >= from && ms(c) < to);
+    return create(RouteChangesResponseSchema, { changes: before ? [before, ...inside] : inside });
   }
 
   /** The device names of `user`, in the order they were added. */

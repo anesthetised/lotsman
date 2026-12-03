@@ -444,7 +444,7 @@ const file_lotsman_v1_user_self_proto_rawDesc = "" +
 	"\x06Reason\x12\x16\n" +
 	"\x12REASON_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12REASON_MAX_DEVICES\x10\x01\x12\x17\n" +
-	"\x13REASON_RATE_LIMITED\x10\x022\x97\x05\n" +
+	"\x13REASON_RATE_LIMITED\x10\x022\xea\x05\n" +
 	"\x0fUserSelfService\x12N\n" +
 	"\vResolveLink\x12\x1e.lotsman.v1.ResolveLinkRequest\x1a\x1f.lotsman.v1.ResolveLinkResponse\x123\n" +
 	"\x03Get\x12\x1a.lotsman.v1.GetSelfRequest\x1a\x10.lotsman.v1.User\x12E\n" +
@@ -454,7 +454,8 @@ const file_lotsman_v1_user_self_proto_rawDesc = "" +
 	"\fRemoveDevice\x12#.lotsman.v1.RemoveSelfDeviceRequest\x1a .lotsman.v1.RemoveDeviceResponse\x12C\n" +
 	"\tGetConfig\x12\x1c.lotsman.v1.GetConfigRequest\x1a\x18.lotsman.v1.DeviceConfig\x12J\n" +
 	"\x0fUpstreamHistory\x12\x1a.lotsman.v1.HistoryRequest\x1a\x1b.lotsman.v1.HistoryResponse\x12F\n" +
-	"\vPeerHistory\x12\x1a.lotsman.v1.HistoryRequest\x1a\x1b.lotsman.v1.HistoryResponseB:Z8github.com/anesthetised/lotsman/api/lotsman/v1;lotsmanv1b\x06proto3"
+	"\vPeerHistory\x12\x1a.lotsman.v1.HistoryRequest\x1a\x1b.lotsman.v1.HistoryResponse\x12Q\n" +
+	"\fRouteChanges\x12\x1f.lotsman.v1.RouteChangesRequest\x1a .lotsman.v1.RouteChangesResponseB:Z8github.com/anesthetised/lotsman/api/lotsman/v1;lotsmanv1b\x06proto3"
 
 var (
 	file_lotsman_v1_user_self_proto_rawDescOnce sync.Once
@@ -484,12 +485,14 @@ var file_lotsman_v1_user_self_proto_goTypes = []any{
 	(*WatchStatusRequest)(nil),      // 10: lotsman.v1.WatchStatusRequest
 	(*GetConfigRequest)(nil),        // 11: lotsman.v1.GetConfigRequest
 	(*HistoryRequest)(nil),          // 12: lotsman.v1.HistoryRequest
-	(*User)(nil),                    // 13: lotsman.v1.User
-	(*StatusSnapshot)(nil),          // 14: lotsman.v1.StatusSnapshot
-	(*DeviceConfig)(nil),            // 15: lotsman.v1.DeviceConfig
-	(*Device)(nil),                  // 16: lotsman.v1.Device
-	(*RemoveDeviceResponse)(nil),    // 17: lotsman.v1.RemoveDeviceResponse
-	(*HistoryResponse)(nil),         // 18: lotsman.v1.HistoryResponse
+	(*RouteChangesRequest)(nil),     // 13: lotsman.v1.RouteChangesRequest
+	(*User)(nil),                    // 14: lotsman.v1.User
+	(*StatusSnapshot)(nil),          // 15: lotsman.v1.StatusSnapshot
+	(*DeviceConfig)(nil),            // 16: lotsman.v1.DeviceConfig
+	(*Device)(nil),                  // 17: lotsman.v1.Device
+	(*RemoveDeviceResponse)(nil),    // 18: lotsman.v1.RemoveDeviceResponse
+	(*HistoryResponse)(nil),         // 19: lotsman.v1.HistoryResponse
+	(*RouteChangesResponse)(nil),    // 20: lotsman.v1.RouteChangesResponse
 }
 var file_lotsman_v1_user_self_proto_depIdxs = []int32{
 	8,  // 0: lotsman.v1.AddSelfDeviceRequest.route:type_name -> lotsman.v1.Route
@@ -505,17 +508,19 @@ var file_lotsman_v1_user_self_proto_depIdxs = []int32{
 	11, // 10: lotsman.v1.UserSelfService.GetConfig:input_type -> lotsman.v1.GetConfigRequest
 	12, // 11: lotsman.v1.UserSelfService.UpstreamHistory:input_type -> lotsman.v1.HistoryRequest
 	12, // 12: lotsman.v1.UserSelfService.PeerHistory:input_type -> lotsman.v1.HistoryRequest
-	2,  // 13: lotsman.v1.UserSelfService.ResolveLink:output_type -> lotsman.v1.ResolveLinkResponse
-	13, // 14: lotsman.v1.UserSelfService.Get:output_type -> lotsman.v1.User
-	14, // 15: lotsman.v1.UserSelfService.Watch:output_type -> lotsman.v1.StatusSnapshot
-	15, // 16: lotsman.v1.UserSelfService.AddDevice:output_type -> lotsman.v1.DeviceConfig
-	16, // 17: lotsman.v1.UserSelfService.SetRoute:output_type -> lotsman.v1.Device
-	17, // 18: lotsman.v1.UserSelfService.RemoveDevice:output_type -> lotsman.v1.RemoveDeviceResponse
-	15, // 19: lotsman.v1.UserSelfService.GetConfig:output_type -> lotsman.v1.DeviceConfig
-	18, // 20: lotsman.v1.UserSelfService.UpstreamHistory:output_type -> lotsman.v1.HistoryResponse
-	18, // 21: lotsman.v1.UserSelfService.PeerHistory:output_type -> lotsman.v1.HistoryResponse
-	13, // [13:22] is the sub-list for method output_type
-	4,  // [4:13] is the sub-list for method input_type
+	13, // 13: lotsman.v1.UserSelfService.RouteChanges:input_type -> lotsman.v1.RouteChangesRequest
+	2,  // 14: lotsman.v1.UserSelfService.ResolveLink:output_type -> lotsman.v1.ResolveLinkResponse
+	14, // 15: lotsman.v1.UserSelfService.Get:output_type -> lotsman.v1.User
+	15, // 16: lotsman.v1.UserSelfService.Watch:output_type -> lotsman.v1.StatusSnapshot
+	16, // 17: lotsman.v1.UserSelfService.AddDevice:output_type -> lotsman.v1.DeviceConfig
+	17, // 18: lotsman.v1.UserSelfService.SetRoute:output_type -> lotsman.v1.Device
+	18, // 19: lotsman.v1.UserSelfService.RemoveDevice:output_type -> lotsman.v1.RemoveDeviceResponse
+	16, // 20: lotsman.v1.UserSelfService.GetConfig:output_type -> lotsman.v1.DeviceConfig
+	19, // 21: lotsman.v1.UserSelfService.UpstreamHistory:output_type -> lotsman.v1.HistoryResponse
+	19, // 22: lotsman.v1.UserSelfService.PeerHistory:output_type -> lotsman.v1.HistoryResponse
+	20, // 23: lotsman.v1.UserSelfService.RouteChanges:output_type -> lotsman.v1.RouteChangesResponse
+	14, // [14:24] is the sub-list for method output_type
+	4,  // [4:14] is the sub-list for method input_type
 	4,  // [4:4] is the sub-list for extension type_name
 	4,  // [4:4] is the sub-list for extension extendee
 	0,  // [0:4] is the sub-list for field type_name

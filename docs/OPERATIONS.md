@@ -714,7 +714,8 @@ group and restart. The unit provides `/run/lotsman` (`RuntimeDirectory=lotsman`)
 - `ConnectionService.Watch`: [live connections](#live-connections), for one `peer_id` or every
   peer. Errors: `not_found` for an unknown `peer_id`, `unavailable` when the kernel's table cannot
   be read.
-- `HistoryService` (`Upstream`, `Peer`): the [history](#history) of an upstream or a `peer_id`.
+- `HistoryService` (`Upstream`, `Peer`, `RouteChanges`): the [history](#history) of an upstream or a `peer_id`,
+  and a device's [changes of exit](#device-diagnostics) with their causes.
   Errors: `invalid_argument` for a bad range or step, `not_found` for an unknown name.
 - `HostService` (`Watch`, `History`): the [host's load](#the-server-page), live and from the history.
   Errors: `invalid_argument` for a bad range or step.
@@ -1053,6 +1054,34 @@ scrape_configs:
     static_configs:
       - targets: ["10.77.0.1:9100"]
 ```
+
+## Device diagnostics
+
+To answer "why was this device slow at 14:05?", the panel has a page per device (**Diagnostics** on
+a user's page, in the Devices list on **Upstreams**, or a device's name in **Connections**). It lays
+four lanes on one time axis over 1 hour, 24 hours or 7 days: the device's rate; which exit carried
+it, when it was blocked and when it was offline; the latency and the unavailability of that exit;
+and those exits' [incidents](#incidents). A click on any lane picks a moment: the page sums it up
+below (the exit and how it was doing, whether the device was online and its rate, the incidents
+open then, and the last change of exit with its cause), and the moment stays in the address, so a
+link to it shows the same. Under it, every change of exit in the window with its cause.
+
+- The daemon logs each change of a device's exit in `lotsman.db` as it routes the device:
+  the time, the exit it left and the one it took ("" when blocked), and the cause. The causes,
+  most direct first: placed as the daemon started or the device is new; the previous exit's
+  subscription or quota ran out; the user's allowed exits changed; the device's route changed;
+  the device was blocked and an exit became available; the previous exit was removed from the
+  configuration, stopped answering its probes, or failed its transfer probes; and otherwise a
+  preferred or faster exit became available.
+- A device's minute in the history also keeps the share of it the device had a handshake within
+  the last 3 minutes, so "offline" means the client itself was not connected. Minutes recorded
+  before this have no share and show neither way.
+- The log follows the history's `hour_retention`, except that each device's latest change is kept
+  however old, so the exit of a device that has not moved in months is still known. A removed
+  device's log goes with the rest of its history.
+- A user's own page lists the last 10 changes of each of their devices over 7 days, with the cause
+  in plain words and the exit named as elsewhere on that page: the country, and the provider only
+  when the user may see providers (`UserSelfService.RouteChanges`).
 
 ## The server page
 

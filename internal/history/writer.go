@@ -25,6 +25,9 @@ const (
 type Source interface {
 	UpstreamHealth() map[string]UpstreamHealth
 	Traffic() traffic.Snapshot
+	// PeerOnline says, by peer row, whether each peer on the device has a
+	// handshake within the active window.
+	PeerOnline() map[int64]bool
 	// Retention is read at every compaction, so a reload applies.
 	Retention() config.History
 }
@@ -55,7 +58,9 @@ func (w *Writer) Tick() {
 	if w.Now != nil {
 		now = w.Now()
 	}
-	if b, ok := w.rec.Observe(now, w.Source.UpstreamHealth(), w.Source.Traffic()); ok {
+	b, ok := w.rec.Observe(now, w.Source.UpstreamHealth(), w.Source.Traffic())
+	w.rec.ObserveOnline(w.Source.PeerOnline())
+	if ok {
 		if err := w.Sink.AddSamples(b.Time, b.Upstreams, b.Peers); err != nil {
 			w.Log.Error("history: write failed, the minute is lost", "minute", b.Time, "err", err)
 		}

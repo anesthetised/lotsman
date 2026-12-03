@@ -32,6 +32,10 @@ type UpstreamSample struct {
 type PeerSample struct {
 	PeerID   int64
 	Down, Up uint64
+	// Online is the share of the minute the device had a handshake within
+	// the active window, 0..1, when OnlineKnown.
+	Online      float64
+	OnlineKnown bool
 }
 
 // Sample is one step of a query. UpRatio, Latency and the rates are for
@@ -43,6 +47,10 @@ type Sample struct {
 	Latency          time.Duration
 	Down, Up         uint64
 	DownRate, UpRate uint64 // the step's speed tests, averaged, bytes per second
+	// Peers only: the share of the step the device was online, when known;
+	// rows written before it was recorded leave it unknown.
+	Online      float64
+	OnlineKnown bool
 }
 
 // AddSamples writes one minute of every series in one transaction. A minute
@@ -71,9 +79,14 @@ func (s *Store) AddSamples(ts time.Time, ups []UpstreamSample, peers []PeerSampl
 		}
 	}
 	for _, p := range peers {
-		if _, err := tx.Exec(`INSERT INTO peer_samples (peer_id, ts, down_bytes, up_bytes) VALUES (?, ?, ?, ?)
-			ON CONFLICT (peer_id, ts) DO UPDATE SET down_bytes = down_bytes + excluded.down_bytes, up_bytes = up_bytes + excluded.up_bytes`,
-			p.PeerID, at, int64(p.Down), int64(p.Up)); err != nil {
+		var online sql.NullFloat64
+		if p.OnlineKnown {
+			online = sql.NullFloat64{Float64: p.Online, Valid: true}
+		}
+		if _, err := tx.Exec(`INSERT INTO peer_samples (peer_id, ts, down_bytes, up_bytes, online) VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT (peer_id, ts) DO UPDATE SET down_bytes = down_bytes + excluded.down_bytes, up_bytes = up_bytes + excluded.up_bytes,
+				online = COALESCE(excluded.online, online)`,
+			p.PeerID, at, int64(p.Down), int64(p.Up), online); err != nil {
 			return err
 		}
 	}
@@ -108,10 +121,11 @@ func (s *Store) Compact(now time.Time, minuteKeep, hourKeep time.Duration) error
 				speed_tests = speed_tests + excluded.speed_tests, down_rate_sum = down_rate_sum + excluded.down_rate_sum,
 				up_rate_sum = up_rate_sum + excluded.up_rate_sum`,
 		`DELETE FROM upstream_samples WHERE ts < ?1`,
-		`INSERT INTO peer_hour_samples (peer_id, ts, down_bytes, up_bytes)
-			SELECT peer_id, ts - ts % 3600, SUM(down_bytes), SUM(up_bytes)
+		`INSERT INTO peer_hour_samples (peer_id, ts, down_bytes, up_bytes, online)
+			SELECT peer_id, ts - ts % 3600, SUM(down_bytes), SUM(up_bytes), AVG(online)
 			FROM peer_samples WHERE ts < ?1 GROUP BY peer_id, ts - ts % 3600
-			ON CONFLICT (peer_id, ts) DO UPDATE SET down_bytes = down_bytes + excluded.down_bytes, up_bytes = up_bytes + excluded.up_bytes`,
+			ON CONFLICT (peer_id, ts) DO UPDATE SET down_bytes = down_bytes + excluded.down_bytes, up_bytes = up_bytes + excluded.up_bytes,
+				online = COALESCE((online + excluded.online) / 2, online, excluded.online)`,
 		`DELETE FROM peer_samples WHERE ts < ?1`,
 		`INSERT INTO host_hour_samples (ts, cpu, load1, mem_used, swap_used, conntrack, rx_bytes, tx_bytes, rss)
 			SELECT ts - ts % 3600, AVG(cpu), AVG(load1), CAST(ROUND(AVG(mem_used)) AS INTEGER), CAST(ROUND(AVG(swap_used)) AS INTEGER),
@@ -128,7 +142,12 @@ func (s *Store) Compact(now time.Time, minuteKeep, hourKeep time.Duration) error
 		}
 	}
 	for _, q := range []string{`DELETE FROM upstream_hour_samples WHERE ts < ?`, `DELETE FROM peer_hour_samples WHERE ts < ?`,
-		`DELETE FROM host_hour_samples WHERE ts < ?`, `DELETE FROM incidents WHERE ended < ?`} {
+		`DELETE FROM host_hour_samples WHERE ts < ?`,
+		// A device's latest change stays however old, so its exit is known; a
+		// removed device's go with the rest.
+		`DELETE FROM route_changes WHERE ts < ?1 AND (peer_id NOT IN (SELECT id FROM peers)
+			OR id NOT IN (SELECT MAX(id) FROM route_changes GROUP BY peer_id))`,
+		`DELETE FROM incidents WHERE ended < ?`} {
 		if _, err := tx.Exec(q, expire); err != nil {
 			return err
 		}
@@ -175,12 +194,13 @@ func (s *Store) UpstreamSamples(name string, from, to time.Time, step time.Durat
 // PeerSamples is UpstreamSamples for the peer with this row id; the ratio and
 // the latency stay zero.
 func (s *Store) PeerSamples(peerID int64, from, to time.Time, step time.Duration) ([]Sample, error) {
-	rows, err := s.db.Query(`SELECT bucket, SUM(down_bytes), SUM(up_bytes)
+	rows, err := s.db.Query(`SELECT bucket, SUM(down_bytes), SUM(up_bytes),
+			SUM(online * w) / SUM(CASE WHEN online IS NOT NULL THEN w END)
 		FROM (
-			SELECT ts - ts % ?1 AS bucket, down_bytes, up_bytes
+			SELECT ts - ts % ?1 AS bucket, down_bytes, up_bytes, online, 1 AS w
 				FROM peer_samples WHERE peer_id = ?2 AND ts >= ?3 AND ts < ?4
 			UNION ALL
-			SELECT ts - ts % ?1, down_bytes, up_bytes
+			SELECT ts - ts % ?1, down_bytes, up_bytes, online, 60
 				FROM peer_hour_samples WHERE peer_id = ?2 AND ts >= ?3 AND ts < ?4
 		) GROUP BY bucket ORDER BY bucket`, int64(step/time.Second), peerID, from.Unix(), to.Unix())
 	if err != nil {
@@ -190,10 +210,12 @@ func (s *Store) PeerSamples(peerID int64, from, to time.Time, step time.Duration
 	var out []Sample
 	for rows.Next() {
 		var bucket, down, up int64
-		if err := rows.Scan(&bucket, &down, &up); err != nil {
+		var online sql.NullFloat64
+		if err := rows.Scan(&bucket, &down, &up, &online); err != nil {
 			return nil, err
 		}
-		out = append(out, Sample{Time: time.Unix(bucket, 0).UTC(), Down: uint64(down), Up: uint64(up)})
+		out = append(out, Sample{Time: time.Unix(bucket, 0).UTC(), Down: uint64(down), Up: uint64(up),
+			Online: online.Float64, OnlineKnown: online.Valid})
 	}
 	return out, rows.Err()
 }

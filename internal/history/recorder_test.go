@@ -226,3 +226,34 @@ func TestRecorderSpeedTests(t *testing.T) {
 		t.Errorf("second minute = %+v, want no speed test", got)
 	}
 }
+
+// A peer's minute carries the share of readings that found it online; a peer
+// the online readings never mention has no share.
+func TestRecorderOnlineShare(t *testing.T) {
+	var r Recorder
+	t0 := time.Date(2026, 11, 19, 1, 0, 0, 0, time.UTC)
+	tr := func(at time.Time) traffic.Snapshot {
+		return snap(at, map[int64][2]uint64{1: {10, 1}, 2: {10, 1}}, nil)
+	}
+	for i, on := range []bool{true, true, false, true} {
+		at := t0.Add(time.Duration(i) * time.Second)
+		r.Observe(at, nil, tr(at))
+		r.ObserveOnline(map[int64]bool{1: on})
+	}
+	b, ok := r.Observe(t0.Add(time.Minute), nil, tr(t0.Add(time.Minute)))
+	if !ok {
+		t.Fatal("no minute finished")
+	}
+	for _, p := range b.Peers {
+		switch p.PeerID {
+		case 1:
+			if !p.OnlineKnown || p.Online != 0.75 {
+				t.Errorf("peer 1 online = %v, %v; want 0.75", p.Online, p.OnlineKnown)
+			}
+		case 2:
+			if p.OnlineKnown {
+				t.Errorf("peer 2 has an online share without readings: %v", p.Online)
+			}
+		}
+	}
+}

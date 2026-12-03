@@ -17,11 +17,13 @@ import (
 type fakeSource struct {
 	health    map[string]UpstreamHealth
 	traffic   traffic.Snapshot
+	online    map[int64]bool
 	retention config.History
 }
 
 func (f *fakeSource) UpstreamHealth() map[string]UpstreamHealth { return f.health }
 func (f *fakeSource) Traffic() traffic.Snapshot                 { return f.traffic }
+func (f *fakeSource) PeerOnline() map[int64]bool                { return f.online }
 func (f *fakeSource) Retention() config.History                 { return f.retention }
 
 type written struct {

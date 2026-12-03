@@ -12,6 +12,8 @@ option go_package = "github.com/anesthetised/lotsman/api/lotsman/v1;lotsmanv1";
 service HistoryService {
   rpc Upstream(HistoryRequest) returns (HistoryResponse); // name = upstream
   rpc Peer(HistoryRequest) returns (HistoryResponse); // name = peer_id
+  // A device's changes of exit in the range, with their causes.
+  rpc RouteChanges(RouteChangesRequest) returns (RouteChangesResponse);
 }
 
 message HistoryRequest {
@@ -39,4 +41,41 @@ message Sample {
   // 0 when none ran.
   uint64 down_rate = 6;
   uint64 up_rate = 7;
+  // Peer only: the share of the step the device had a handshake within the
+  // last 3 minutes, 0..1; unset for history recorded before it was kept.
+  optional float online = 8;
+}
+
+message RouteChangesRequest {
+  string peer_id = 1;
+  google.protobuf.Timestamp from = 2;
+  google.protobuf.Timestamp to = 3; // unset: now
+}
+
+message RouteChangesResponse {
+  // In time order. The first may be from before `from`: the latest change
+  // before the range, which says where the device was at its start.
+  repeated RouteChange changes = 1;
+}
+
+// One change of a device's exit. An empty upstream is "blocked": no exit the
+// device's route allows was available.
+message RouteChange {
+  google.protobuf.Timestamp time = 1;
+  string from_upstream = 2;
+  string to_upstream = 3;
+  RouteChangeReason reason = 4;
+}
+
+enum RouteChangeReason {
+  ROUTE_CHANGE_REASON_UNSPECIFIED = 0;
+  ROUTE_CHANGE_REASON_INITIAL = 1; // placed as the daemon started, or a new device
+  ROUTE_CHANGE_REASON_EXIT_DOWN = 2; // the previous exit failed its probes
+  ROUTE_CHANGE_REASON_EXIT_DEGRADED = 3; // the previous exit failed its transfer probes
+  ROUTE_CHANGE_REASON_EXIT_REMOVED = 4; // the previous exit left the configuration
+  ROUTE_CHANGE_REASON_SUBSCRIPTION = 5; // the previous exit's subscription or quota ran out
+  ROUTE_CHANGE_REASON_RIGHTS = 6; // the user's allowed exits changed
+  ROUTE_CHANGE_REASON_ROUTE = 7; // the device's route changed
+  ROUTE_CHANGE_REASON_BETTER = 8; // a preferred or faster exit became available
+  ROUTE_CHANGE_REASON_AVAILABLE = 9; // the device was blocked and an exit became available
 }

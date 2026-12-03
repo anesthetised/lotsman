@@ -290,6 +290,8 @@ func TestUnimplemented(t *testing.T) {
 		lotsmanv1connect.UserSelfServiceGetConfigProcedure,
 		lotsmanv1connect.UserSelfServiceUpstreamHistoryProcedure,
 		lotsmanv1connect.UserSelfServicePeerHistoryProcedure,
+		lotsmanv1connect.UserSelfServiceRouteChangesProcedure,
+		lotsmanv1connect.HistoryServiceRouteChangesProcedure,
 		lotsmanv1connect.IncidentServiceListProcedure,
 		lotsmanv1connect.HostServiceWatchProcedure,
 		lotsmanv1connect.HostServiceHistoryProcedure,

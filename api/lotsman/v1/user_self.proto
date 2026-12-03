@@ -35,6 +35,8 @@ service UserSelfService {
   // History of one of the user's own devices (name = peer_id). Any other
   // peer is NotFound.
   rpc PeerHistory(HistoryRequest) returns (HistoryResponse);
+  // HistoryService.RouteChanges for one of the user's own devices.
+  rpc RouteChanges(RouteChangesRequest) returns (RouteChangesResponse);
 }
 
 message ResolveLinkRequest {

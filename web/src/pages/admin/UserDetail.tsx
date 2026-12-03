@@ -22,7 +22,7 @@ import { DEFAULT_ROUTE, routeSummary } from "../route";
 import { createNewRoute, RouteEditor, RouteFields } from "../RouteEditor";
 import { ApiError, errorMessage } from "./ApiError";
 import { Confirm } from "./Confirm";
-import { configFileName, userLink } from "./devices";
+import { configFileName, devicePath, userLink } from "./devices";
 
 export default function UserDetail() {
   const { t } = useI18n();
@@ -200,6 +200,10 @@ function DeviceRow(props: { user: string; device: Device; status: PeerStatus | u
             <span class="sr-only"> {props.device.name}</span>
           </button>
           <ShowConfig user={props.user} device={props.device} />
+          <a href={devicePath(props.device.peerId)} class={buttonClass("compact")}>
+            {c.diagnostics.open}
+            <span class="sr-only"> {what()}</span>
+          </a>
           <a href={`/admin/connections?peer=${encodeURIComponent(props.device.peerId)}`} class={buttonClass("compact")}>
             {c.connections.title}
             <span class="sr-only"> {what()}</span>

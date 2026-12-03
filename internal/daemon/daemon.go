@@ -106,12 +106,16 @@ type Daemon struct {
 	// meanwhile. It is taken before d.mu.
 	applyMu sync.Mutex
 
-	mu             sync.Mutex
-	cfg            *config.Config
-	down           downstreamDevice
-	ups            []*Upstream
-	assignments    map[netip.Addr]string      // peer address → upstream name
-	exitRights     map[netip.Addr][]string    // rights under which this peer could have acquired routes or pins
+	mu          sync.Mutex
+	cfg         *config.Config
+	down        downstreamDevice
+	ups         []*Upstream
+	assignments map[netip.Addr]string   // peer address → upstream name
+	exitRights  map[netip.Addr][]string // rights under which this peer could have acquired routes or pins
+	// What route() saw of each device, by peer row, to log why its exit changed.
+	loggedExit     map[int64]string           // the exit last logged, "" for blocked; absent until the first log
+	seenRoute      map[int64]string           // the route at the previous call
+	seenExits      map[int64][]string         // the user's allowed exits at the previous call
 	unroutePending map[netip.Addr]bool        // cleanup must finish before routing this address again
 	devicePeers    map[awgconf.Key]store.Peer // added peers, retained until device and route cleanup succeed
 	aliveFailed    map[string]string          // upstream → last SetAlive error; the kernel is stale until it succeeds
@@ -161,6 +165,9 @@ func New(d Deps) *Daemon {
 
 		assignments:     map[netip.Addr]string{},
 		exitRights:      map[netip.Addr][]string{},
+		loggedExit:      map[int64]string{},
+		seenRoute:       map[int64]string{},
+		seenExits:       map[int64][]string{},
 		unroutePending:  map[netip.Addr]bool{},
 		devicePeers:     map[awgconf.Key]store.Peer{},
 		aliveFailed:     map[string]string{},
@@ -1282,6 +1289,9 @@ func (d *Daemon) reconcile() error {
 			continue
 		}
 		delete(d.devicePeers, key)
+		delete(d.loggedExit, p.ID)
+		delete(d.seenRoute, p.ID)
+		delete(d.seenExits, p.ID)
 		d.log.Info("peer removed", "peer", p.IP)
 	}
 	// Addresses whose old peer cleanup is unresolved stay unassigned.
@@ -1327,6 +1337,10 @@ func (d *Daemon) route(p store.Peer, exits []string) error {
 	// Revoke before selecting a replacement so a failed route cannot expose
 	// either the previous assignment or its pins.
 	current := d.assignments[p.IP]
+	routeChanged := d.seenRoute[p.ID] != "" && d.seenRoute[p.ID] != p.Route.String()
+	_, seen := d.seenExits[p.ID]
+	rightsChanged := seen && !slices.Equal(d.seenExits[p.ID], exits)
+	d.seenRoute[p.ID], d.seenExits[p.ID] = p.Route.String(), exits
 	previous, routed := d.exitRights[p.IP]
 	withdrawn := routed && exitsWithdrawn(previous, exits)
 	expired := current != "" && d.subscriptionBlockByName(current, time.Now()) != RoutingAllowed
@@ -1343,10 +1357,13 @@ func (d *Daemon) route(p store.Peer, exits []string) error {
 			return err
 		}
 		d.log.Warn("no healthy upstream, peer is now blocked", "peer", p.IP, "user", p.User, "device", p.Device, "route", p.Route.String())
+		d.logRoute(p, "", expired, withdrawn || rightsChanged, routeChanged)
 		return nil
 	case !ok:
+		d.logRoute(p, "", expired, withdrawn || rightsChanged, routeChanged)
 		return nil
 	case want == current:
+		d.logRoute(p, want, expired, withdrawn || rightsChanged, routeChanged)
 		return nil
 	}
 	// Route may install a rule before a later step fails. Track the rights
@@ -1358,7 +1375,58 @@ func (d *Daemon) route(p store.Peer, exits []string) error {
 	d.assignments[p.IP] = want
 	d.reroutes[want]++
 	d.log.Info("peer routed", "peer", p.IP, "user", p.User, "device", p.Device, "route", p.Route.String(), "from", current, "to", want)
+	d.logRoute(p, want, expired, withdrawn || rightsChanged, routeChanged)
 	return nil
+}
+
+// logRoute writes a change of the device's exit to the store, with why, when
+// to differs from what was last logged for it; the first call after the
+// daemon starts always logs. The change is from the exit last logged, which
+// stays right even when an exit was taken away outside route(). A store
+// failure is logged and not retried: the next change records the state
+// again. Callers hold d.mu.
+func (d *Daemon) logRoute(p store.Peer, to string, expired, rights, route bool) {
+	last, logged := d.loggedExit[p.ID]
+	if logged && last == to {
+		return
+	}
+	c := store.RouteChange{PeerID: p.ID, Time: time.Now(), From: last, To: to, Reason: d.routeReason(logged, last, expired, rights, route)}
+	if d.store != nil { // unit tests drive route() without one
+		if err := d.store.AddRouteChange(c); err != nil {
+			d.log.Error("route change not recorded", "user", p.User, "device", p.Device, "err", err)
+			return
+		}
+	}
+	d.loggedExit[p.ID] = to
+}
+
+// routeReason names the most direct cause of a change away from the exit
+// from ("" when the device was blocked). Callers hold d.mu.
+func (d *Daemon) routeReason(logged bool, from string, expired, rights, route bool) store.RouteReason {
+	switch {
+	case !logged:
+		return store.RouteInitial
+	case expired:
+		return store.RouteSubscription
+	case rights:
+		return store.RouteRights
+	case route:
+		return store.RouteChanged
+	case from == "":
+		return store.RouteAvailable
+	}
+	i := slices.IndexFunc(d.ups, func(u *Upstream) bool { return u.Name == from })
+	switch {
+	case i < 0:
+		return store.RouteExitRemoved
+	case d.ups[i].Tracker.State() != health.Up:
+		return store.RouteExitDown
+	case d.degraded(d.ups[i]):
+		return store.RouteExitDegraded
+	case d.subscriptionBlockByName(from, time.Now()) != RoutingAllowed:
+		return store.RouteSubscription
+	}
+	return store.RouteBetter
 }
 
 // unroute keeps both the assignment and retry state until all routes and pins

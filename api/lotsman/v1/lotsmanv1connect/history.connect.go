@@ -31,6 +31,9 @@ const (
 	HistoryServiceUpstreamProcedure = "/lotsman.v1.HistoryService/Upstream"
 	// HistoryServicePeerProcedure is the procedure name of the HistoryService's Peer RPC.
 	HistoryServicePeerProcedure = "/lotsman.v1.HistoryService/Peer"
+	// HistoryServiceRouteChangesProcedure is the procedure name of the HistoryService's RouteChanges
+	// RPC.
+	HistoryServiceRouteChangesProcedure = "/lotsman.v1.HistoryService/RouteChanges"
 )
 
 var (
@@ -48,12 +51,21 @@ var (
 			Procedure:  HistoryServicePeerProcedure,
 		}
 	})
+	historyServiceRouteChangesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_lotsman_v1_history_proto.Services().ByName("HistoryService").Methods().ByName("RouteChanges"),
+			Procedure:  HistoryServiceRouteChangesProcedure,
+		}
+	})
 )
 
 // HistoryServiceClient is a client for the lotsman.v1.HistoryService service.
 type HistoryServiceClient interface {
 	Upstream(context.Context, *v1.HistoryRequest) (*v1.HistoryResponse, error)
 	Peer(context.Context, *v1.HistoryRequest) (*v1.HistoryResponse, error)
+	// A device's changes of exit in the range, with their causes.
+	RouteChanges(context.Context, *v1.RouteChangesRequest) (*v1.RouteChangesResponse, error)
 }
 
 // NewHistoryServiceClient constructs a client for the lotsman.v1.HistoryService service. Multiple
@@ -66,6 +78,8 @@ func NewHistoryServiceClient(client *connect.Client) HistoryServiceClient {
 type HistoryServiceHandler interface {
 	Upstream(context.Context, *v1.HistoryRequest) (*v1.HistoryResponse, error)
 	Peer(context.Context, *v1.HistoryRequest) (*v1.HistoryResponse, error)
+	// A device's changes of exit in the range, with their causes.
+	RouteChanges(context.Context, *v1.RouteChangesRequest) (*v1.RouteChangesResponse, error)
 }
 
 // RegisterHistoryServiceHandler registers svc as the lotsman.v1.HistoryService implementation on
@@ -75,6 +89,7 @@ func RegisterHistoryServiceHandler(server *connect.Server, svc HistoryServiceHan
 	server.Register(
 		connect.Method{Spec: historyServiceUpstreamSpec(), Handler: adapter.upstream},
 		connect.Method{Spec: historyServicePeerSpec(), Handler: adapter.peer},
+		connect.Method{Spec: historyServiceRouteChangesSpec(), Handler: adapter.routeChanges},
 	)
 }
 
@@ -87,6 +102,10 @@ func (UnimplementedHistoryServiceHandler) Upstream(context.Context, *v1.HistoryR
 
 func (UnimplementedHistoryServiceHandler) Peer(context.Context, *v1.HistoryRequest) (*v1.HistoryResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "lotsman.v1.HistoryService.Peer is not implemented")
+}
+
+func (UnimplementedHistoryServiceHandler) RouteChanges(context.Context, *v1.RouteChangesRequest) (*v1.RouteChangesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "lotsman.v1.HistoryService.RouteChanges is not implemented")
 }
 
 type historyServiceClient struct {
@@ -104,6 +123,14 @@ func (c *historyServiceClient) Upstream(ctx context.Context, req *v1.HistoryRequ
 func (c *historyServiceClient) Peer(ctx context.Context, req *v1.HistoryRequest) (*v1.HistoryResponse, error) {
 	var res v1.HistoryResponse
 	if err := c.client.CallUnary(ctx, historyServicePeerSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *historyServiceClient) RouteChanges(ctx context.Context, req *v1.RouteChangesRequest) (*v1.RouteChangesResponse, error) {
+	var res v1.RouteChangesResponse
+	if err := c.client.CallUnary(ctx, historyServiceRouteChangesSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -129,6 +156,18 @@ func (h historyServiceHandler) peer(ctx context.Context, _ connect.Spec, stream 
 		return err
 	}
 	res, err := h.svc.Peer(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h historyServiceHandler) routeChanges(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RouteChangesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RouteChanges(ctx, &req)
 	if err != nil {
 		return err
 	}

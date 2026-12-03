@@ -26,6 +26,76 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type RouteChangeReason int32
+
+const (
+	RouteChangeReason_ROUTE_CHANGE_REASON_UNSPECIFIED   RouteChangeReason = 0
+	RouteChangeReason_ROUTE_CHANGE_REASON_INITIAL       RouteChangeReason = 1 // placed as the daemon started, or a new device
+	RouteChangeReason_ROUTE_CHANGE_REASON_EXIT_DOWN     RouteChangeReason = 2 // the previous exit failed its probes
+	RouteChangeReason_ROUTE_CHANGE_REASON_EXIT_DEGRADED RouteChangeReason = 3 // the previous exit failed its transfer probes
+	RouteChangeReason_ROUTE_CHANGE_REASON_EXIT_REMOVED  RouteChangeReason = 4 // the previous exit left the configuration
+	RouteChangeReason_ROUTE_CHANGE_REASON_SUBSCRIPTION  RouteChangeReason = 5 // the previous exit's subscription or quota ran out
+	RouteChangeReason_ROUTE_CHANGE_REASON_RIGHTS        RouteChangeReason = 6 // the user's allowed exits changed
+	RouteChangeReason_ROUTE_CHANGE_REASON_ROUTE         RouteChangeReason = 7 // the device's route changed
+	RouteChangeReason_ROUTE_CHANGE_REASON_BETTER        RouteChangeReason = 8 // a preferred or faster exit became available
+	RouteChangeReason_ROUTE_CHANGE_REASON_AVAILABLE     RouteChangeReason = 9 // the device was blocked and an exit became available
+)
+
+// Enum value maps for RouteChangeReason.
+var (
+	RouteChangeReason_name = map[int32]string{
+		0: "ROUTE_CHANGE_REASON_UNSPECIFIED",
+		1: "ROUTE_CHANGE_REASON_INITIAL",
+		2: "ROUTE_CHANGE_REASON_EXIT_DOWN",
+		3: "ROUTE_CHANGE_REASON_EXIT_DEGRADED",
+		4: "ROUTE_CHANGE_REASON_EXIT_REMOVED",
+		5: "ROUTE_CHANGE_REASON_SUBSCRIPTION",
+		6: "ROUTE_CHANGE_REASON_RIGHTS",
+		7: "ROUTE_CHANGE_REASON_ROUTE",
+		8: "ROUTE_CHANGE_REASON_BETTER",
+		9: "ROUTE_CHANGE_REASON_AVAILABLE",
+	}
+	RouteChangeReason_value = map[string]int32{
+		"ROUTE_CHANGE_REASON_UNSPECIFIED":   0,
+		"ROUTE_CHANGE_REASON_INITIAL":       1,
+		"ROUTE_CHANGE_REASON_EXIT_DOWN":     2,
+		"ROUTE_CHANGE_REASON_EXIT_DEGRADED": 3,
+		"ROUTE_CHANGE_REASON_EXIT_REMOVED":  4,
+		"ROUTE_CHANGE_REASON_SUBSCRIPTION":  5,
+		"ROUTE_CHANGE_REASON_RIGHTS":        6,
+		"ROUTE_CHANGE_REASON_ROUTE":         7,
+		"ROUTE_CHANGE_REASON_BETTER":        8,
+		"ROUTE_CHANGE_REASON_AVAILABLE":     9,
+	}
+)
+
+func (x RouteChangeReason) Enum() *RouteChangeReason {
+	p := new(RouteChangeReason)
+	*p = x
+	return p
+}
+
+func (x RouteChangeReason) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (RouteChangeReason) Descriptor() protoreflect.EnumDescriptor {
+	return file_lotsman_v1_history_proto_enumTypes[0].Descriptor()
+}
+
+func (RouteChangeReason) Type() protoreflect.EnumType {
+	return &file_lotsman_v1_history_proto_enumTypes[0]
+}
+
+func (x RouteChangeReason) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use RouteChangeReason.Descriptor instead.
+func (RouteChangeReason) EnumDescriptor() ([]byte, []int) {
+	return file_lotsman_v1_history_proto_rawDescGZIP(), []int{0}
+}
+
 type HistoryRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -158,8 +228,11 @@ type Sample struct {
 	UpBytes   uint64                 `protobuf:"varint,5,opt,name=up_bytes,json=upBytes,proto3" json:"up_bytes,omitempty"`
 	// Upstream only: the speed tests in the step, averaged, bytes per second;
 	// 0 when none ran.
-	DownRate      uint64 `protobuf:"varint,6,opt,name=down_rate,json=downRate,proto3" json:"down_rate,omitempty"`
-	UpRate        uint64 `protobuf:"varint,7,opt,name=up_rate,json=upRate,proto3" json:"up_rate,omitempty"`
+	DownRate uint64 `protobuf:"varint,6,opt,name=down_rate,json=downRate,proto3" json:"down_rate,omitempty"`
+	UpRate   uint64 `protobuf:"varint,7,opt,name=up_rate,json=upRate,proto3" json:"up_rate,omitempty"`
+	// Peer only: the share of the step the device had a handshake within the
+	// last 3 minutes, 0..1; unset for history recorded before it was kept.
+	Online        *float32 `protobuf:"fixed32,8,opt,name=online,proto3,oneof" json:"online,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -243,6 +316,189 @@ func (x *Sample) GetUpRate() uint64 {
 	return 0
 }
 
+func (x *Sample) GetOnline() float32 {
+	if x != nil && x.Online != nil {
+		return *x.Online
+	}
+	return 0
+}
+
+type RouteChangesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PeerId        string                 `protobuf:"bytes,1,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`
+	From          *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`
+	To            *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=to,proto3" json:"to,omitempty"` // unset: now
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RouteChangesRequest) Reset() {
+	*x = RouteChangesRequest{}
+	mi := &file_lotsman_v1_history_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RouteChangesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RouteChangesRequest) ProtoMessage() {}
+
+func (x *RouteChangesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_lotsman_v1_history_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RouteChangesRequest.ProtoReflect.Descriptor instead.
+func (*RouteChangesRequest) Descriptor() ([]byte, []int) {
+	return file_lotsman_v1_history_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *RouteChangesRequest) GetPeerId() string {
+	if x != nil {
+		return x.PeerId
+	}
+	return ""
+}
+
+func (x *RouteChangesRequest) GetFrom() *timestamppb.Timestamp {
+	if x != nil {
+		return x.From
+	}
+	return nil
+}
+
+func (x *RouteChangesRequest) GetTo() *timestamppb.Timestamp {
+	if x != nil {
+		return x.To
+	}
+	return nil
+}
+
+type RouteChangesResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// In time order. The first may be from before `from`: the latest change
+	// before the range, which says where the device was at its start.
+	Changes       []*RouteChange `protobuf:"bytes,1,rep,name=changes,proto3" json:"changes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RouteChangesResponse) Reset() {
+	*x = RouteChangesResponse{}
+	mi := &file_lotsman_v1_history_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RouteChangesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RouteChangesResponse) ProtoMessage() {}
+
+func (x *RouteChangesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_lotsman_v1_history_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RouteChangesResponse.ProtoReflect.Descriptor instead.
+func (*RouteChangesResponse) Descriptor() ([]byte, []int) {
+	return file_lotsman_v1_history_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *RouteChangesResponse) GetChanges() []*RouteChange {
+	if x != nil {
+		return x.Changes
+	}
+	return nil
+}
+
+// One change of a device's exit. An empty upstream is "blocked": no exit the
+// device's route allows was available.
+type RouteChange struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Time          *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=time,proto3" json:"time,omitempty"`
+	FromUpstream  string                 `protobuf:"bytes,2,opt,name=from_upstream,json=fromUpstream,proto3" json:"from_upstream,omitempty"`
+	ToUpstream    string                 `protobuf:"bytes,3,opt,name=to_upstream,json=toUpstream,proto3" json:"to_upstream,omitempty"`
+	Reason        RouteChangeReason      `protobuf:"varint,4,opt,name=reason,proto3,enum=lotsman.v1.RouteChangeReason" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RouteChange) Reset() {
+	*x = RouteChange{}
+	mi := &file_lotsman_v1_history_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RouteChange) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RouteChange) ProtoMessage() {}
+
+func (x *RouteChange) ProtoReflect() protoreflect.Message {
+	mi := &file_lotsman_v1_history_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RouteChange.ProtoReflect.Descriptor instead.
+func (*RouteChange) Descriptor() ([]byte, []int) {
+	return file_lotsman_v1_history_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *RouteChange) GetTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Time
+	}
+	return nil
+}
+
+func (x *RouteChange) GetFromUpstream() string {
+	if x != nil {
+		return x.FromUpstream
+	}
+	return ""
+}
+
+func (x *RouteChange) GetToUpstream() string {
+	if x != nil {
+		return x.ToUpstream
+	}
+	return ""
+}
+
+func (x *RouteChange) GetReason() RouteChangeReason {
+	if x != nil {
+		return x.Reason
+	}
+	return RouteChangeReason_ROUTE_CHANGE_REASON_UNSPECIFIED
+}
+
 var File_lotsman_v1_history_proto protoreflect.FileDescriptor
 
 const file_lotsman_v1_history_proto_rawDesc = "" +
@@ -256,7 +512,7 @@ const file_lotsman_v1_history_proto_rawDesc = "" +
 	"\x04step\x18\x04 \x01(\v2\x19.google.protobuf.DurationR\x04step\"n\n" +
 	"\x0fHistoryResponse\x12-\n" +
 	"\x04step\x18\x01 \x01(\v2\x19.google.protobuf.DurationR\x04step\x12,\n" +
-	"\asamples\x18\x02 \x03(\v2\x12.lotsman.v1.SampleR\asamples\"\xf8\x01\n" +
+	"\asamples\x18\x02 \x03(\v2\x12.lotsman.v1.SampleR\asamples\"\xa0\x02\n" +
 	"\x06Sample\x12.\n" +
 	"\x04time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12\x19\n" +
 	"\bup_ratio\x18\x02 \x01(\x02R\aupRatio\x123\n" +
@@ -265,10 +521,36 @@ const file_lotsman_v1_history_proto_rawDesc = "" +
 	"down_bytes\x18\x04 \x01(\x04R\tdownBytes\x12\x19\n" +
 	"\bup_bytes\x18\x05 \x01(\x04R\aupBytes\x12\x1b\n" +
 	"\tdown_rate\x18\x06 \x01(\x04R\bdownRate\x12\x17\n" +
-	"\aup_rate\x18\a \x01(\x04R\x06upRate2\x96\x01\n" +
+	"\aup_rate\x18\a \x01(\x04R\x06upRate\x12\x1b\n" +
+	"\x06online\x18\b \x01(\x02H\x00R\x06online\x88\x01\x01B\t\n" +
+	"\a_online\"\x8a\x01\n" +
+	"\x13RouteChangesRequest\x12\x17\n" +
+	"\apeer_id\x18\x01 \x01(\tR\x06peerId\x12.\n" +
+	"\x04from\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x04from\x12*\n" +
+	"\x02to\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x02to\"I\n" +
+	"\x14RouteChangesResponse\x121\n" +
+	"\achanges\x18\x01 \x03(\v2\x17.lotsman.v1.RouteChangeR\achanges\"\xba\x01\n" +
+	"\vRouteChange\x12.\n" +
+	"\x04time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12#\n" +
+	"\rfrom_upstream\x18\x02 \x01(\tR\ffromUpstream\x12\x1f\n" +
+	"\vto_upstream\x18\x03 \x01(\tR\n" +
+	"toUpstream\x125\n" +
+	"\x06reason\x18\x04 \x01(\x0e2\x1d.lotsman.v1.RouteChangeReasonR\x06reason*\xf1\x02\n" +
+	"\x11RouteChangeReason\x12#\n" +
+	"\x1fROUTE_CHANGE_REASON_UNSPECIFIED\x10\x00\x12\x1f\n" +
+	"\x1bROUTE_CHANGE_REASON_INITIAL\x10\x01\x12!\n" +
+	"\x1dROUTE_CHANGE_REASON_EXIT_DOWN\x10\x02\x12%\n" +
+	"!ROUTE_CHANGE_REASON_EXIT_DEGRADED\x10\x03\x12$\n" +
+	" ROUTE_CHANGE_REASON_EXIT_REMOVED\x10\x04\x12$\n" +
+	" ROUTE_CHANGE_REASON_SUBSCRIPTION\x10\x05\x12\x1e\n" +
+	"\x1aROUTE_CHANGE_REASON_RIGHTS\x10\x06\x12\x1d\n" +
+	"\x19ROUTE_CHANGE_REASON_ROUTE\x10\a\x12\x1e\n" +
+	"\x1aROUTE_CHANGE_REASON_BETTER\x10\b\x12!\n" +
+	"\x1dROUTE_CHANGE_REASON_AVAILABLE\x10\t2\xe9\x01\n" +
 	"\x0eHistoryService\x12C\n" +
 	"\bUpstream\x12\x1a.lotsman.v1.HistoryRequest\x1a\x1b.lotsman.v1.HistoryResponse\x12?\n" +
-	"\x04Peer\x12\x1a.lotsman.v1.HistoryRequest\x1a\x1b.lotsman.v1.HistoryResponseB:Z8github.com/anesthetised/lotsman/api/lotsman/v1;lotsmanv1b\x06proto3"
+	"\x04Peer\x12\x1a.lotsman.v1.HistoryRequest\x1a\x1b.lotsman.v1.HistoryResponse\x12Q\n" +
+	"\fRouteChanges\x12\x1f.lotsman.v1.RouteChangesRequest\x1a .lotsman.v1.RouteChangesResponseB:Z8github.com/anesthetised/lotsman/api/lotsman/v1;lotsmanv1b\x06proto3"
 
 var (
 	file_lotsman_v1_history_proto_rawDescOnce sync.Once
@@ -282,31 +564,43 @@ func file_lotsman_v1_history_proto_rawDescGZIP() []byte {
 	return file_lotsman_v1_history_proto_rawDescData
 }
 
-var file_lotsman_v1_history_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_lotsman_v1_history_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_lotsman_v1_history_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_lotsman_v1_history_proto_goTypes = []any{
-	(*HistoryRequest)(nil),        // 0: lotsman.v1.HistoryRequest
-	(*HistoryResponse)(nil),       // 1: lotsman.v1.HistoryResponse
-	(*Sample)(nil),                // 2: lotsman.v1.Sample
-	(*timestamppb.Timestamp)(nil), // 3: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),   // 4: google.protobuf.Duration
+	(RouteChangeReason)(0),        // 0: lotsman.v1.RouteChangeReason
+	(*HistoryRequest)(nil),        // 1: lotsman.v1.HistoryRequest
+	(*HistoryResponse)(nil),       // 2: lotsman.v1.HistoryResponse
+	(*Sample)(nil),                // 3: lotsman.v1.Sample
+	(*RouteChangesRequest)(nil),   // 4: lotsman.v1.RouteChangesRequest
+	(*RouteChangesResponse)(nil),  // 5: lotsman.v1.RouteChangesResponse
+	(*RouteChange)(nil),           // 6: lotsman.v1.RouteChange
+	(*timestamppb.Timestamp)(nil), // 7: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),   // 8: google.protobuf.Duration
 }
 var file_lotsman_v1_history_proto_depIdxs = []int32{
-	3, // 0: lotsman.v1.HistoryRequest.from:type_name -> google.protobuf.Timestamp
-	3, // 1: lotsman.v1.HistoryRequest.to:type_name -> google.protobuf.Timestamp
-	4, // 2: lotsman.v1.HistoryRequest.step:type_name -> google.protobuf.Duration
-	4, // 3: lotsman.v1.HistoryResponse.step:type_name -> google.protobuf.Duration
-	2, // 4: lotsman.v1.HistoryResponse.samples:type_name -> lotsman.v1.Sample
-	3, // 5: lotsman.v1.Sample.time:type_name -> google.protobuf.Timestamp
-	4, // 6: lotsman.v1.Sample.latency:type_name -> google.protobuf.Duration
-	0, // 7: lotsman.v1.HistoryService.Upstream:input_type -> lotsman.v1.HistoryRequest
-	0, // 8: lotsman.v1.HistoryService.Peer:input_type -> lotsman.v1.HistoryRequest
-	1, // 9: lotsman.v1.HistoryService.Upstream:output_type -> lotsman.v1.HistoryResponse
-	1, // 10: lotsman.v1.HistoryService.Peer:output_type -> lotsman.v1.HistoryResponse
-	9, // [9:11] is the sub-list for method output_type
-	7, // [7:9] is the sub-list for method input_type
-	7, // [7:7] is the sub-list for extension type_name
-	7, // [7:7] is the sub-list for extension extendee
-	0, // [0:7] is the sub-list for field type_name
+	7,  // 0: lotsman.v1.HistoryRequest.from:type_name -> google.protobuf.Timestamp
+	7,  // 1: lotsman.v1.HistoryRequest.to:type_name -> google.protobuf.Timestamp
+	8,  // 2: lotsman.v1.HistoryRequest.step:type_name -> google.protobuf.Duration
+	8,  // 3: lotsman.v1.HistoryResponse.step:type_name -> google.protobuf.Duration
+	3,  // 4: lotsman.v1.HistoryResponse.samples:type_name -> lotsman.v1.Sample
+	7,  // 5: lotsman.v1.Sample.time:type_name -> google.protobuf.Timestamp
+	8,  // 6: lotsman.v1.Sample.latency:type_name -> google.protobuf.Duration
+	7,  // 7: lotsman.v1.RouteChangesRequest.from:type_name -> google.protobuf.Timestamp
+	7,  // 8: lotsman.v1.RouteChangesRequest.to:type_name -> google.protobuf.Timestamp
+	6,  // 9: lotsman.v1.RouteChangesResponse.changes:type_name -> lotsman.v1.RouteChange
+	7,  // 10: lotsman.v1.RouteChange.time:type_name -> google.protobuf.Timestamp
+	0,  // 11: lotsman.v1.RouteChange.reason:type_name -> lotsman.v1.RouteChangeReason
+	1,  // 12: lotsman.v1.HistoryService.Upstream:input_type -> lotsman.v1.HistoryRequest
+	1,  // 13: lotsman.v1.HistoryService.Peer:input_type -> lotsman.v1.HistoryRequest
+	4,  // 14: lotsman.v1.HistoryService.RouteChanges:input_type -> lotsman.v1.RouteChangesRequest
+	2,  // 15: lotsman.v1.HistoryService.Upstream:output_type -> lotsman.v1.HistoryResponse
+	2,  // 16: lotsman.v1.HistoryService.Peer:output_type -> lotsman.v1.HistoryResponse
+	5,  // 17: lotsman.v1.HistoryService.RouteChanges:output_type -> lotsman.v1.RouteChangesResponse
+	15, // [15:18] is the sub-list for method output_type
+	12, // [12:15] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_lotsman_v1_history_proto_init() }
@@ -314,18 +608,20 @@ func file_lotsman_v1_history_proto_init() {
 	if File_lotsman_v1_history_proto != nil {
 		return
 	}
+	file_lotsman_v1_history_proto_msgTypes[2].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_lotsman_v1_history_proto_rawDesc), len(file_lotsman_v1_history_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   3,
+			NumEnums:      1,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_lotsman_v1_history_proto_goTypes,
 		DependencyIndexes: file_lotsman_v1_history_proto_depIdxs,
+		EnumInfos:         file_lotsman_v1_history_proto_enumTypes,
 		MessageInfos:      file_lotsman_v1_history_proto_msgTypes,
 	}.Build()
 	File_lotsman_v1_history_proto = out.File

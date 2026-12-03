@@ -137,6 +137,24 @@ func (s *userSelfService) PeerHistory(ctx context.Context, req *lotsmanv1.Histor
 	return historyResponse(res, err)
 }
 
+// RouteChanges is HistoryService.RouteChanges for one of the user's own
+// devices; another user's device fails exactly as a missing one does.
+func (s *userSelfService) RouteChanges(ctx context.Context, req *lotsmanv1.RouteChangesRequest) (*lotsmanv1.RouteChangesResponse, error) {
+	u, err := s.actingUser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, r, err := routeChangesRequest(req)
+	if err != nil {
+		return nil, err
+	}
+	changes, err := s.src.RouteChanges(id, r)
+	if err == nil && !slices.ContainsFunc(u.peers, func(p store.Peer) bool { return p.ID == id }) {
+		changes, err = nil, store.ErrNotFound
+	}
+	return routeChangesResponse(changes, err)
+}
+
 // AddDevice adds a device within max_devices and the rate limit;
 // max_devices 0 refuses every addition. Without edit_routes the device gets
 // the default route and naming one is refused. The operator's AddDevice

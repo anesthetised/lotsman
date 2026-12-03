@@ -32,6 +32,28 @@ export interface LineChartProps {
   height?: number;
   /** "clock": a live window of seconds to minutes (the default); "date": history over hours to months. */
   axis?: "clock" | "date";
+  /** A fixed x range in unix seconds, so charts stacked as lanes line up; the data's own range when unset. */
+  range?: readonly [number, number];
+  /** Spans painted behind the lines, such as which exit carried a device; full height unless `rows` splits the lane. */
+  bands?: readonly ChartBand[];
+  /** A moment (unix seconds) marked by a vertical line. */
+  marker?: number;
+  /** Called with the moment (unix seconds) under a click or tap. */
+  onPick?: (time: number) => void;
+  /** Leaves out the time axis, for a lane stacked above another that has it. */
+  hideTime?: boolean;
+}
+
+export interface ChartBand {
+  start: number;
+  end: number;
+  /** A colour token from styles.css. */
+  color: string;
+  /** Painted at this opacity; 1 when unset. */
+  alpha?: number;
+  /** With `rows`, the band takes one horizontal row of the lane, 0 at the top. */
+  row?: number;
+  rows?: number;
 }
 
 export function LineChart(props: LineChartProps) {
@@ -48,6 +70,11 @@ export function LineChart(props: LineChartProps) {
   };
   let el!: HTMLDivElement;
   let plot: uPlot | undefined;
+  // Read by the plot's hooks on every draw, so a new range, band list or
+  // marker needs a redraw, not a rebuild.
+  let range: readonly [number, number] | undefined;
+  let bands: readonly ChartBand[] = [];
+  let marker: number | undefined;
 
   const options = (width: number, locale: Locale): uPlot.Options => {
     const timeZone = lang.timeZone;
@@ -72,12 +99,28 @@ export function LineChart(props: LineChartProps) {
       height: props.height ?? 200,
       legend: { show: false },
       // The last tick label is centred on its tick and would be cut off at the edge.
-      padding: [null, 40, null, null],
+      // A lane without a time axis has no labels to make room for either.
+      padding: props.hideTime ? [2, 40, 2, null] : [null, 40, null, null],
       cursor: { show: false },
       tzDate: timeZone ? (seconds) => uPlot.tzDate(new Date(seconds * 1000), timeZone) : undefined,
-      scales: { y: { range: (_u, _min, max) => [0, Math.max(max, 1)] } },
+      scales: {
+        x: { time: true, range: (_u, min, max) => (range ? [range[0], range[1]] : [min, max]) },
+        y: { range: (_u, _min, max) => [0, Math.max(max, 1)] },
+      },
+      hooks: {
+        // Bands go under the lines, the marker over them.
+        drawClear: [(u) => paintBands(u, bands, token)],
+        draw: [(u) => paintMarker(u, marker, token("--color-fg"))],
+        ready: [
+          (u) =>
+            u.over.addEventListener("click", (e) => {
+              const pick = untrack(() => props.onPick);
+              if (pick) pick(Math.round(u.posToVal(e.offsetX, "x")));
+            }),
+        ],
+      },
       axes: [
-        { ...axis, ...timeAxis },
+        { ...axis, ...timeAxis, show: !props.hideTime },
         { ...axis, size: 96, values: (_u, ticks) => ticks.map(props.format) },
       ],
       series: [
@@ -114,17 +157,57 @@ export function LineChart(props: LineChartProps) {
   });
 
   createEffect(
-    () => props.data,
+    () => [props.data, props.range, props.bands, props.marker] as const,
     // A new series list and its data arrive together; skip data of the old shape until the plot is rebuilt.
-    (data) => {
+    ([data, r, b, m]) => {
+      range = r;
+      bands = b ?? [];
+      marker = m;
       if (plot && data.length === plot.series.length) plot.setData(data as uPlot.AlignedData);
+      else plot?.redraw();
     },
   );
 
   return (
-    <figure class="min-w-0">
+    <figure class={["min-w-0", props.onPick && "cursor-crosshair"]}>
       <figcaption class="mb-2 text-sm">{props.caption}</figcaption>
       <div ref={el} aria-hidden="true" />
     </figure>
   );
+}
+
+/** Paints the bands inside the plot area, clipped to it. */
+function paintBands(u: uPlot, bands: readonly ChartBand[], token: (name: string) => string) {
+  if (bands.length === 0) return;
+  const { ctx, bbox } = u;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(bbox.left, bbox.top, bbox.width, bbox.height);
+  ctx.clip();
+  for (const b of bands) {
+    const x0 = u.valToPos(b.start, "x", true);
+    const x1 = u.valToPos(b.end, "x", true);
+    const rows = b.rows ?? 1;
+    const h = bbox.height / rows;
+    ctx.globalAlpha = b.alpha ?? 1;
+    ctx.fillStyle = token(b.color);
+    ctx.fillRect(x0, bbox.top + (b.row ?? 0) * h, Math.max(x1 - x0, 1), rows > 1 ? h - 2 : h);
+  }
+  ctx.restore();
+}
+
+/** Paints a vertical line at the marked moment. */
+function paintMarker(u: uPlot, at: number | undefined, color: string) {
+  if (at === undefined) return;
+  const { ctx, bbox } = u;
+  const x = Math.round(u.valToPos(at, "x", true)) + 0.5;
+  if (x < bbox.left || x > bbox.left + bbox.width) return;
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5 * devicePixelRatio;
+  ctx.beginPath();
+  ctx.moveTo(x, bbox.top);
+  ctx.lineTo(x, bbox.top + bbox.height);
+  ctx.stroke();
+  ctx.restore();
 }

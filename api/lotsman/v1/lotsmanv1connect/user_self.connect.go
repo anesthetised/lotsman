@@ -49,6 +49,9 @@ const (
 	// UserSelfServicePeerHistoryProcedure is the procedure name of the UserSelfService's PeerHistory
 	// RPC.
 	UserSelfServicePeerHistoryProcedure = "/lotsman.v1.UserSelfService/PeerHistory"
+	// UserSelfServiceRouteChangesProcedure is the procedure name of the UserSelfService's RouteChanges
+	// RPC.
+	UserSelfServiceRouteChangesProcedure = "/lotsman.v1.UserSelfService/RouteChanges"
 )
 
 var (
@@ -115,6 +118,13 @@ var (
 			Procedure:  UserSelfServicePeerHistoryProcedure,
 		}
 	})
+	userSelfServiceRouteChangesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_lotsman_v1_user_self_proto.Services().ByName("UserSelfService").Methods().ByName("RouteChanges"),
+			Procedure:  UserSelfServiceRouteChangesProcedure,
+		}
+	})
 )
 
 // UserSelfServiceClient is a client for the lotsman.v1.UserSelfService service.
@@ -140,6 +150,8 @@ type UserSelfServiceClient interface {
 	// History of one of the user's own devices (name = peer_id). Any other
 	// peer is NotFound.
 	PeerHistory(context.Context, *v1.HistoryRequest) (*v1.HistoryResponse, error)
+	// HistoryService.RouteChanges for one of the user's own devices.
+	RouteChanges(context.Context, *v1.RouteChangesRequest) (*v1.RouteChangesResponse, error)
 }
 
 // NewUserSelfServiceClient constructs a client for the lotsman.v1.UserSelfService service. Multiple
@@ -191,6 +203,8 @@ type UserSelfServiceHandler interface {
 	// History of one of the user's own devices (name = peer_id). Any other
 	// peer is NotFound.
 	PeerHistory(context.Context, *v1.HistoryRequest) (*v1.HistoryResponse, error)
+	// HistoryService.RouteChanges for one of the user's own devices.
+	RouteChanges(context.Context, *v1.RouteChangesRequest) (*v1.RouteChangesResponse, error)
 }
 
 // RegisterUserSelfServiceHandler registers svc as the lotsman.v1.UserSelfService implementation on
@@ -207,6 +221,7 @@ func RegisterUserSelfServiceHandler(server *connect.Server, svc UserSelfServiceH
 		connect.Method{Spec: userSelfServiceGetConfigSpec(), Handler: adapter.getConfig},
 		connect.Method{Spec: userSelfServiceUpstreamHistorySpec(), Handler: adapter.upstreamHistory},
 		connect.Method{Spec: userSelfServicePeerHistorySpec(), Handler: adapter.peerHistory},
+		connect.Method{Spec: userSelfServiceRouteChangesSpec(), Handler: adapter.routeChanges},
 	)
 }
 
@@ -262,6 +277,10 @@ func (UnimplementedUserSelfServiceHandler) UpstreamHistory(context.Context, *v1.
 
 func (UnimplementedUserSelfServiceHandler) PeerHistory(context.Context, *v1.HistoryRequest) (*v1.HistoryResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "lotsman.v1.UserSelfService.PeerHistory is not implemented")
+}
+
+func (UnimplementedUserSelfServiceHandler) RouteChanges(context.Context, *v1.RouteChangesRequest) (*v1.RouteChangesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "lotsman.v1.UserSelfService.RouteChanges is not implemented")
 }
 
 type userSelfServiceClient struct {
@@ -335,6 +354,14 @@ func (c *userSelfServiceClient) UpstreamHistory(ctx context.Context, req *v1.His
 func (c *userSelfServiceClient) PeerHistory(ctx context.Context, req *v1.HistoryRequest) (*v1.HistoryResponse, error) {
 	var res v1.HistoryResponse
 	if err := c.client.CallUnary(ctx, userSelfServicePeerHistorySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *userSelfServiceClient) RouteChanges(ctx context.Context, req *v1.RouteChangesRequest) (*v1.RouteChangesResponse, error) {
+	var res v1.RouteChangesResponse
+	if err := c.client.CallUnary(ctx, userSelfServiceRouteChangesSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -440,6 +467,18 @@ func (h userSelfServiceHandler) peerHistory(ctx context.Context, _ connect.Spec,
 		return err
 	}
 	res, err := h.svc.PeerHistory(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h userSelfServiceHandler) routeChanges(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RouteChangesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RouteChanges(ctx, &req)
 	if err != nil {
 		return err
 	}

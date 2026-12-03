@@ -22,10 +22,11 @@ import (
 
 // fakeHistory answers with what the test set and records what it was asked.
 type fakeHistory struct {
-	res  history.Result
-	err  error
-	name string // the upstream's name, or the peer's id as p_<id>
-	got  history.Range
+	res     history.Result
+	changes []store.RouteChange
+	err     error
+	name    string // the upstream's name, or the peer's id as p_<id>
+	got     history.Range
 }
 
 func (f *fakeHistory) UpstreamHistory(name string, r history.Range) (history.Result, error) {
@@ -36,6 +37,11 @@ func (f *fakeHistory) UpstreamHistory(name string, r history.Range) (history.Res
 func (f *fakeHistory) PeerHistory(id int64, r history.Range) (history.Result, error) {
 	f.name, f.got = PeerID(id), r
 	return f.res, f.err
+}
+
+func (f *fakeHistory) RouteChanges(id int64, r history.Range) ([]store.RouteChange, error) {
+	f.name, f.got = PeerID(id), r
+	return f.changes, f.err
 }
 
 func historyClient(h HistorySource) lotsmanv1connect.HistoryServiceClient {

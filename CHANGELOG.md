@@ -14,6 +14,12 @@ All notable changes to Lotsman are documented here. The format follows
   exit beside it. The choice shows as removable chips under the title.
 
 ### Added
+- Device diagnostics: a page per device in the operator panel lays its rate, the exit that carried
+  it, when it was blocked or offline, that exit's latency and availability and the exits'
+  incidents on one time axis, sums up any picked moment and lists every change of exit with its
+  cause. The daemon now logs each change of a device's exit and the share of each minute a device
+  was online (`HistoryService.RouteChanges`). A user's page lists a device's recent changes of
+  exit in plain words (`UserSelfService.RouteChanges`).
 - Richer Prometheus metrics: client counts and per-device connection state, open and opened
   incidents, the host's CPU time, load, memory, network interfaces with their errors and drops,
   conntrack and disk, the database size, and the daemon's `process_*` and `go_*` series.

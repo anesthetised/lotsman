@@ -5,8 +5,8 @@
 // @generated from file lotsman/v1/history.proto (package lotsman.v1, syntax proto3)
 /* eslint-disable */
 
-import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
-import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
+import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
+import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
 import type { Duration, Timestamp } from "@bufbuild/protobuf/wkt";
 import { file_google_protobuf_duration, file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
 import type { Message } from "@bufbuild/protobuf";
@@ -15,7 +15,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file lotsman/v1/history.proto.
  */
 export const file_lotsman_v1_history: GenFile = /*@__PURE__*/
-  fileDesc("Chhsb3RzbWFuL3YxL2hpc3RvcnkucHJvdG8SCmxvdHNtYW4udjEimQEKDkhpc3RvcnlSZXF1ZXN0EgwKBG5hbWUYASABKAkSKAoEZnJvbRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASJgoCdG8YAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEicKBHN0ZXAYBCABKAsyGS5nb29nbGUucHJvdG9idWYuRHVyYXRpb24iXwoPSGlzdG9yeVJlc3BvbnNlEicKBHN0ZXAYASABKAsyGS5nb29nbGUucHJvdG9idWYuRHVyYXRpb24SIwoHc2FtcGxlcxgCIAMoCzISLmxvdHNtYW4udjEuU2FtcGxlIroBCgZTYW1wbGUSKAoEdGltZRgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEAoIdXBfcmF0aW8YAiABKAISKgoHbGF0ZW5jeRgDIAEoCzIZLmdvb2dsZS5wcm90b2J1Zi5EdXJhdGlvbhISCgpkb3duX2J5dGVzGAQgASgEEhAKCHVwX2J5dGVzGAUgASgEEhEKCWRvd25fcmF0ZRgGIAEoBBIPCgd1cF9yYXRlGAcgASgEMpYBCg5IaXN0b3J5U2VydmljZRJDCghVcHN0cmVhbRIaLmxvdHNtYW4udjEuSGlzdG9yeVJlcXVlc3QaGy5sb3RzbWFuLnYxLkhpc3RvcnlSZXNwb25zZRI/CgRQZWVyEhoubG90c21hbi52MS5IaXN0b3J5UmVxdWVzdBobLmxvdHNtYW4udjEuSGlzdG9yeVJlc3BvbnNlQjpaOGdpdGh1Yi5jb20vYW5lc3RoZXRpc2VkL2xvdHNtYW4vYXBpL2xvdHNtYW4vdjE7bG90c21hbnYxYgZwcm90bzM", [file_google_protobuf_duration, file_google_protobuf_timestamp]);
+  fileDesc("Chhsb3RzbWFuL3YxL2hpc3RvcnkucHJvdG8SCmxvdHNtYW4udjEimQEKDkhpc3RvcnlSZXF1ZXN0EgwKBG5hbWUYASABKAkSKAoEZnJvbRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASJgoCdG8YAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEicKBHN0ZXAYBCABKAsyGS5nb29nbGUucHJvdG9idWYuRHVyYXRpb24iXwoPSGlzdG9yeVJlc3BvbnNlEicKBHN0ZXAYASABKAsyGS5nb29nbGUucHJvdG9idWYuRHVyYXRpb24SIwoHc2FtcGxlcxgCIAMoCzISLmxvdHNtYW4udjEuU2FtcGxlItoBCgZTYW1wbGUSKAoEdGltZRgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEAoIdXBfcmF0aW8YAiABKAISKgoHbGF0ZW5jeRgDIAEoCzIZLmdvb2dsZS5wcm90b2J1Zi5EdXJhdGlvbhISCgpkb3duX2J5dGVzGAQgASgEEhAKCHVwX2J5dGVzGAUgASgEEhEKCWRvd25fcmF0ZRgGIAEoBBIPCgd1cF9yYXRlGAcgASgEEhMKBm9ubGluZRgIIAEoAkgAiAEBQgkKB19vbmxpbmUieAoTUm91dGVDaGFuZ2VzUmVxdWVzdBIPCgdwZWVyX2lkGAEgASgJEigKBGZyb20YAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiYKAnRvGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJAChRSb3V0ZUNoYW5nZXNSZXNwb25zZRIoCgdjaGFuZ2VzGAEgAygLMhcubG90c21hbi52MS5Sb3V0ZUNoYW5nZSKSAQoLUm91dGVDaGFuZ2USKAoEdGltZRgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFQoNZnJvbV91cHN0cmVhbRgCIAEoCRITCgt0b191cHN0cmVhbRgDIAEoCRItCgZyZWFzb24YBCABKA4yHS5sb3RzbWFuLnYxLlJvdXRlQ2hhbmdlUmVhc29uKvECChFSb3V0ZUNoYW5nZVJlYXNvbhIjCh9ST1VURV9DSEFOR0VfUkVBU09OX1VOU1BFQ0lGSUVEEAASHwobUk9VVEVfQ0hBTkdFX1JFQVNPTl9JTklUSUFMEAESIQodUk9VVEVfQ0hBTkdFX1JFQVNPTl9FWElUX0RPV04QAhIlCiFST1VURV9DSEFOR0VfUkVBU09OX0VYSVRfREVHUkFERUQQAxIkCiBST1VURV9DSEFOR0VfUkVBU09OX0VYSVRfUkVNT1ZFRBAEEiQKIFJPVVRFX0NIQU5HRV9SRUFTT05fU1VCU0NSSVBUSU9OEAUSHgoaUk9VVEVfQ0hBTkdFX1JFQVNPTl9SSUdIVFMQBhIdChlST1VURV9DSEFOR0VfUkVBU09OX1JPVVRFEAcSHgoaUk9VVEVfQ0hBTkdFX1JFQVNPTl9CRVRURVIQCBIhCh1ST1VURV9DSEFOR0VfUkVBU09OX0FWQUlMQUJMRRAJMukBCg5IaXN0b3J5U2VydmljZRJDCghVcHN0cmVhbRIaLmxvdHNtYW4udjEuSGlzdG9yeVJlcXVlc3QaGy5sb3RzbWFuLnYxLkhpc3RvcnlSZXNwb25zZRI/CgRQZWVyEhoubG90c21hbi52MS5IaXN0b3J5UmVxdWVzdBobLmxvdHNtYW4udjEuSGlzdG9yeVJlc3BvbnNlElEKDFJvdXRlQ2hhbmdlcxIfLmxvdHNtYW4udjEuUm91dGVDaGFuZ2VzUmVxdWVzdBogLmxvdHNtYW4udjEuUm91dGVDaGFuZ2VzUmVzcG9uc2VCOlo4Z2l0aHViLmNvbS9hbmVzdGhldGlzZWQvbG90c21hbi9hcGkvbG90c21hbi92MTtsb3RzbWFudjFiBnByb3RvMw", [file_google_protobuf_duration, file_google_protobuf_timestamp]);
 
 /**
  * @generated from message lotsman.v1.HistoryRequest
@@ -120,6 +120,14 @@ export type Sample = Message<"lotsman.v1.Sample"> & {
    * @generated from field: uint64 up_rate = 7;
    */
   upRate: bigint;
+
+  /**
+   * Peer only: the share of the step the device had a handshake within the
+   * last 3 minutes, 0..1; unset for history recorded before it was kept.
+   *
+   * @generated from field: optional float online = 8;
+   */
+  online?: number | undefined;
 };
 
 /**
@@ -128,6 +136,169 @@ export type Sample = Message<"lotsman.v1.Sample"> & {
  */
 export const SampleSchema: GenMessage<Sample> = /*@__PURE__*/
   messageDesc(file_lotsman_v1_history, 2);
+
+/**
+ * @generated from message lotsman.v1.RouteChangesRequest
+ */
+export type RouteChangesRequest = Message<"lotsman.v1.RouteChangesRequest"> & {
+  /**
+   * @generated from field: string peer_id = 1;
+   */
+  peerId: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp from = 2;
+   */
+  from?: Timestamp | undefined;
+
+  /**
+   * unset: now
+   *
+   * @generated from field: google.protobuf.Timestamp to = 3;
+   */
+  to?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message lotsman.v1.RouteChangesRequest.
+ * Use `create(RouteChangesRequestSchema)` to create a new message.
+ */
+export const RouteChangesRequestSchema: GenMessage<RouteChangesRequest> = /*@__PURE__*/
+  messageDesc(file_lotsman_v1_history, 3);
+
+/**
+ * @generated from message lotsman.v1.RouteChangesResponse
+ */
+export type RouteChangesResponse = Message<"lotsman.v1.RouteChangesResponse"> & {
+  /**
+   * In time order. The first may be from before `from`: the latest change
+   * before the range, which says where the device was at its start.
+   *
+   * @generated from field: repeated lotsman.v1.RouteChange changes = 1;
+   */
+  changes: RouteChange[];
+};
+
+/**
+ * Describes the message lotsman.v1.RouteChangesResponse.
+ * Use `create(RouteChangesResponseSchema)` to create a new message.
+ */
+export const RouteChangesResponseSchema: GenMessage<RouteChangesResponse> = /*@__PURE__*/
+  messageDesc(file_lotsman_v1_history, 4);
+
+/**
+ * One change of a device's exit. An empty upstream is "blocked": no exit the
+ * device's route allows was available.
+ *
+ * @generated from message lotsman.v1.RouteChange
+ */
+export type RouteChange = Message<"lotsman.v1.RouteChange"> & {
+  /**
+   * @generated from field: google.protobuf.Timestamp time = 1;
+   */
+  time?: Timestamp | undefined;
+
+  /**
+   * @generated from field: string from_upstream = 2;
+   */
+  fromUpstream: string;
+
+  /**
+   * @generated from field: string to_upstream = 3;
+   */
+  toUpstream: string;
+
+  /**
+   * @generated from field: lotsman.v1.RouteChangeReason reason = 4;
+   */
+  reason: RouteChangeReason;
+};
+
+/**
+ * Describes the message lotsman.v1.RouteChange.
+ * Use `create(RouteChangeSchema)` to create a new message.
+ */
+export const RouteChangeSchema: GenMessage<RouteChange> = /*@__PURE__*/
+  messageDesc(file_lotsman_v1_history, 5);
+
+/**
+ * @generated from enum lotsman.v1.RouteChangeReason
+ */
+export enum RouteChangeReason {
+  /**
+   * @generated from enum value: ROUTE_CHANGE_REASON_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * placed as the daemon started, or a new device
+   *
+   * @generated from enum value: ROUTE_CHANGE_REASON_INITIAL = 1;
+   */
+  INITIAL = 1,
+
+  /**
+   * the previous exit failed its probes
+   *
+   * @generated from enum value: ROUTE_CHANGE_REASON_EXIT_DOWN = 2;
+   */
+  EXIT_DOWN = 2,
+
+  /**
+   * the previous exit failed its transfer probes
+   *
+   * @generated from enum value: ROUTE_CHANGE_REASON_EXIT_DEGRADED = 3;
+   */
+  EXIT_DEGRADED = 3,
+
+  /**
+   * the previous exit left the configuration
+   *
+   * @generated from enum value: ROUTE_CHANGE_REASON_EXIT_REMOVED = 4;
+   */
+  EXIT_REMOVED = 4,
+
+  /**
+   * the previous exit's subscription or quota ran out
+   *
+   * @generated from enum value: ROUTE_CHANGE_REASON_SUBSCRIPTION = 5;
+   */
+  SUBSCRIPTION = 5,
+
+  /**
+   * the user's allowed exits changed
+   *
+   * @generated from enum value: ROUTE_CHANGE_REASON_RIGHTS = 6;
+   */
+  RIGHTS = 6,
+
+  /**
+   * the device's route changed
+   *
+   * @generated from enum value: ROUTE_CHANGE_REASON_ROUTE = 7;
+   */
+  ROUTE = 7,
+
+  /**
+   * a preferred or faster exit became available
+   *
+   * @generated from enum value: ROUTE_CHANGE_REASON_BETTER = 8;
+   */
+  BETTER = 8,
+
+  /**
+   * the device was blocked and an exit became available
+   *
+   * @generated from enum value: ROUTE_CHANGE_REASON_AVAILABLE = 9;
+   */
+  AVAILABLE = 9,
+}
+
+/**
+ * Describes the enum lotsman.v1.RouteChangeReason.
+ */
+export const RouteChangeReasonSchema: GenEnum<RouteChangeReason> = /*@__PURE__*/
+  enumDesc(file_lotsman_v1_history, 0);
 
 /**
  * @generated from service lotsman.v1.HistoryService
@@ -152,6 +323,16 @@ export const HistoryService: GenService<{
     methodKind: "unary";
     input: typeof HistoryRequestSchema;
     output: typeof HistoryResponseSchema;
+  },
+  /**
+   * A device's changes of exit in the range, with their causes.
+   *
+   * @generated from rpc lotsman.v1.HistoryService.RouteChanges
+   */
+  routeChanges: {
+    methodKind: "unary";
+    input: typeof RouteChangesRequestSchema;
+    output: typeof RouteChangesResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_lotsman_v1_history, 0);
